@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}My Rating & Review History - OPRMS{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>My Rating &amp; Review History</h1>
+        <p class="muted">View, search, and filter all ratings and reviews you have submitted.</p>
+    </div>
+</div>
+
+<div class="card">
+    <form method="GET" action="{{ url_for('ratings.history') }}" class="filter-bar">
+        <div class="form-group">
+            <label for="product">Product Name</label>
+            <input type="text" id="product" name="product" value="{{ product_query }}" placeholder="Filter by product...">
+        </div>
+        <div class="form-group">
+            <label for="rating">Rating</label>
+            <select id="rating" name="rating">
+                <option value="">All Stars</option>
+                {% for s in [5, 4, 3, 2, 1] %}
+                    <option value="{{ s }}" {% if rating_filter == (s|string) %}selected{% endif %}>{{ s }} Star{{ 's' if s > 1 else '' }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="date">Date</label>
+            <input type="date" id="date" name="date" value="{{ date_filter }}">
+        </div>
+        <div class="inline-form">
+            <button type="submit" class="btn">Filter History</button>
+            <a href="{{ url_for('ratings.history') }}" class="btn btn-secondary">Reset</a>
+        </div>
+    </form>
+</div>
+
+<div class="card table-wrap">
+    {% if records %}
+    <table>
+        <thead>
+            <tr>
+                <th>Review ID</th>
+                <th>Product</th>
+                <th>Rating</th>
+                <th>Review Text</th>
+                <th>Date &amp; Time</th>
+                <th>Status</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in records %}
+            <tr>
+                <td>#{{ r['Review_ID'] if r['Review_ID'] else r['Rating_ID'] }}</td>
+                <td>
+                    <a href="{{ url_for('products.product_detail', product_id=r['Product_ID']) }}">
+                        {{ r['Product_Name'] }}
+                    </a>
+                    <div class="muted">Product #{{ r['Product_ID'] }}</div>
+                </td>
+                <td><span class="stars">{{ r['Rating_Value'] }} ★</span></td>
+                <td>{{ r['Review_Text'] or '—' }}</td>
+                <td>{{ r['Review_Date'] or r['Rating_Date'] }}</td>
+                <td>
+                    <span class="status-badge status-{{ r['Review_Status']|lower }}">{{ r['Review_Status'] }}</span>
+                </td>
+                <td>
+                    <a href="{{ url_for('products.product_detail', product_id=r['Product_ID']) }}" class="btn btn-secondary btn-sm">Open</a>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+        <p class="muted">No rating or review history matched your filter.</p>
+    {% endif %}
+</div>
+{% endblock %}

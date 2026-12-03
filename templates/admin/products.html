@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}Manage Products - OPRMS Admin{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Product &amp; Category Management</h1>
+        <p class="muted">Add new products, update existing details, remove/restore products, or create categories.</p>
+    </div>
+</div>
+
+<div class="admin-tabs">
+    <a href="{{ url_for('admin.dashboard') }}" class="btn btn-secondary btn-sm">Analytics &amp; Reports</a>
+    <a href="{{ url_for('admin.manage_products') }}" class="btn btn-sm">Manage Products &amp; Categories</a>
+    <a href="{{ url_for('admin.moderation') }}" class="btn btn-secondary btn-sm">Moderation</a>
+    <a href="{{ url_for('admin.manage_users') }}" class="btn btn-secondary btn-sm">Manage Users</a>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem;">
+    <div class="card">
+        <h2 style="font-size: 1.15rem; margin-bottom: 0.75rem;">Add New Product</h2>
+        <form method="POST">
+            <input type="hidden" name="action" value="add_product">
+            <div class="form-group">
+                <label for="product_name">Product Name</label>
+                <input type="text" id="product_name" name="product_name" required>
+            </div>
+            <div class="form-group">
+                <label for="category_id">Category</label>
+                <select id="category_id" name="category_id" required>
+                    {% for cat in categories %}
+                        <option value="{{ cat['Category_ID'] }}">{{ cat['Category_Name'] }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="price">Price (₹)</label>
+                <input type="number" id="price" name="price" step="0.01" min="0" required>
+            </div>
+            <div class="form-group">
+                <label for="description">Description</label>
+                <textarea id="description" name="description" required></textarea>
+            </div>
+            <button type="submit" class="btn">Add Product</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <h2 style="font-size: 1.15rem; margin-bottom: 0.75rem;">Add Category</h2>
+        <form method="POST">
+            <input type="hidden" name="action" value="add_category">
+            <div class="form-group">
+                <label for="category_name">Category Name</label>
+                <input type="text" id="category_name" name="category_name" required placeholder="e.g. Gaming">
+            </div>
+            <button type="submit" class="btn">Create Category</button>
+        </form>
+
+        <h3 style="font-size: 1rem; margin: 1.25rem 0 0.5rem;">Existing Categories</h3>
+        <div style="display: flex; flex-wrap: wrap; gap: 0.4rem;">
+            {% for cat in categories %}
+                <span class="tag">{{ cat['Category_Name'] }} (#{{ cat['Category_ID'] }})</span>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<div class="card table-wrap">
+    <h2 style="font-size: 1.15rem; margin-bottom: 0.85rem;">All Products ({{ products|length }})</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Product Details (Editable)</th>
+                <th>Status</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for p in products %}
+            <tr>
+                <td>#{{ p['Product_ID'] }}</td>
+                <td>
+                    <form method="POST" class="filter-bar" style="gap: 0.45rem;">
+                        <input type="hidden" name="action" value="update_product">
+                        <input type="hidden" name="product_id" value="{{ p['Product_ID'] }}">
+                        <input type="text" name="product_name" value="{{ p['Product_Name'] }}" required style="flex: 2 1 180px;">
+                        <select name="category_id" style="flex: 1 1 130px;">
+                            {% for cat in categories %}
+                                <option value="{{ cat['Category_ID'] }}" {% if cat['Category_ID'] == p['Category_ID'] %}selected{% endif %}>{{ cat['Category_Name'] }}</option>
+                            {% endfor %}
+                        </select>
+                        <input type="number" name="price" step="0.01" min="0" value="{{ p['Price'] }}" required style="flex: 1 1 90px;">
+                        <input type="text" name="description" value="{{ p['Description'] }}" required style="flex: 3 1 240px;">
+                        <button type="submit" class="btn btn-sm">Save</button>
+                    </form>
+                </td>
+                <td>
+                    <span class="status-badge status-{{ p['Product_Status']|lower }}">{{ p['Product_Status'] }}</span>
+                </td>
+                <td>
+                    <form method="POST">
+                        <input type="hidden" name="action" value="toggle_product">
+                        <input type="hidden" name="product_id" value="{{ p['Product_ID'] }}">
+                        {% if p['Product_Status'] == 'Active' %}
+                            <input type="hidden" name="new_status" value="Removed">
+                            <button type="submit" class="btn btn-danger btn-sm">Remove</button>
+                        {% else %}
+                            <input type="hidden" name="new_status" value="Active">
+                            <button type="submit" class="btn btn-secondary btn-sm">Restore</button>
+                        {% endif %}
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

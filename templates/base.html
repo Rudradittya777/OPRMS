@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}OPRMS - Online Product Rating Management System{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-inner">
+            <a class="brand" href="{{ url_for('products.index') }}">★ <span>OPRMS</span></a>
+            <div class="nav-links">
+                <a href="{{ url_for('products.index') }}">Products</a>
+                {% if current_user %}
+                    <a href="{{ url_for('ratings.history') }}">My History</a>
+                    <a href="{{ url_for('auth.profile') }}">
+                        Profile
+                        {% if unread_notifications > 0 %}
+                            <span class="badge-pill">{{ unread_notifications }}</span>
+                        {% endif %}
+                    </a>
+                    {% if current_user['Role'] == 'admin' %}
+                        <a href="{{ url_for('admin.dashboard') }}">Admin Panel</a>
+                    {% endif %}
+                    <a href="{{ url_for('auth.logout') }}">Logout ({{ current_user['Username'] }})</a>
+                {% else %}
+                    <a href="{{ url_for('auth.login') }}">Login</a>
+                    <a href="{{ url_for('auth.register') }}">Register</a>
+                {% endif %}
+            </div>
+        </div>
+    </nav>
+
+    <main class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    <div class="flash flash-{{ category }}">{{ message }}</div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer">
+        Online Product Rating Management System (OPRMS) &mdash; Software Engineering Prototype (Flask + SQLite)
+    </footer>
+</body>
+</html>

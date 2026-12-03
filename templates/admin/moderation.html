@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}Moderation Queue - OPRMS Admin{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Review &amp; Rating Moderation</h1>
+        <p class="muted">Inspect user-reported reviews, auto-flagged content, and suspicious ratings.</p>
+    </div>
+</div>
+
+<div class="admin-tabs">
+    <a href="{{ url_for('admin.dashboard') }}" class="btn btn-secondary btn-sm">Analytics &amp; Reports</a>
+    <a href="{{ url_for('admin.manage_products') }}" class="btn btn-secondary btn-sm">Manage Products &amp; Categories</a>
+    <a href="{{ url_for('admin.moderation') }}" class="btn btn-sm">Moderation</a>
+    <a href="{{ url_for('admin.manage_users') }}" class="btn btn-secondary btn-sm">Manage Users</a>
+</div>
+
+<div class="card table-wrap">
+    <h2 style="font-size: 1.15rem; margin-bottom: 0.75rem;">Reported Reviews ({{ reports|length }})</h2>
+    {% if reports %}
+    <table>
+        <thead>
+            <tr>
+                <th>Report ID</th>
+                <th>Product</th>
+                <th>Author &amp; Review</th>
+                <th>Reported By &amp; Reason</th>
+                <th>Status</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for rp in reports %}
+            <tr>
+                <td>#{{ rp['Report_ID'] }}</td>
+                <td>{{ rp['Product_Name'] }}</td>
+                <td>
+                    <strong>@{{ rp['Author_Username'] }}</strong>
+                    {% if rp['Rating_Value'] %}<span class="stars">({{ rp['Rating_Value'] }}★)</span>{% endif %}
+                    <div>{{ rp['Review_Text'] }}</div>
+                    <span class="status-badge status-{{ rp['Review_Status']|lower }}">Review: {{ rp['Review_Status'] }}</span>
+                </td>
+                <td>
+                    <strong>@{{ rp['Reporter_Username'] }}</strong>
+                    <div class="muted">{{ rp['Report_Date'] }}</div>
+                    <div>{{ rp['Reason'] }}</div>
+                </td>
+                <td>
+                    <span class="status-badge status-{{ rp['Report_Status']|lower }}">{{ rp['Report_Status'] }}</span>
+                </td>
+                <td>
+                    {% if rp['Report_Status'] == 'Pending' %}
+                    <div class="inline-form">
+                        <form method="POST">
+                            <input type="hidden" name="action" value="remove_review">
+                            <input type="hidden" name="review_id" value="{{ rp['Review_ID'] }}">
+                            <button type="submit" class="btn btn-danger btn-sm">Remove Review</button>
+                        </form>
+                        <form method="POST">
+                            <input type="hidden" name="action" value="dismiss_report">
+                            <input type="hidden" name="report_id" value="{{ rp['Report_ID'] }}">
+                            <input type="hidden" name="review_id" value="{{ rp['Review_ID'] }}">
+                            <button type="submit" class="btn btn-secondary btn-sm">Dismiss</button>
+                        </form>
+                    </div>
+                    {% else %}
+                        <span class="muted">Resolved</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+        <p class="muted">No user reports found.</p>
+    {% endif %}
+</div>
+
+<div class="card table-wrap">
+    <h2 style="font-size: 1.15rem; margin-bottom: 0.75rem;">Auto-Flagged Reviews ({{ flagged_reviews|length }})</h2>
+    {% if flagged_reviews %}
+    <table>
+        <thead>
+            <tr>
+                <th>Review ID</th>
+                <th>Product</th>
+                <th>Author</th>
+                <th>Review Text</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for rv in flagged_reviews %}
+            <tr>
+                <td>#{{ rv['Review_ID'] }}</td>
+                <td>{{ rv['Product_Name'] }}</td>
+                <td>@{{ rv['Author_Username'] }}</td>
+                <td>{{ rv['Review_Text'] }}</td>
+                <td>
+                    <div class="inline-form">
+                        <form method="POST">
+                            <input type="hidden" name="action" value="approve_flagged">
+                            <input type="hidden" name="review_id" value="{{ rv['Review_ID'] }}">
+                            <button type="submit" class="btn btn-sm">Approve</button>
+                        </form>
+                        <form method="POST">
+                            <input type="hidden" name="action" value="remove_review">
+                            <input type="hidden" name="review_id" value="{{ rv['Review_ID'] }}">
+                            <button type="submit" class="btn btn-danger btn-sm">Remove</button>
+                        </form>
+                    </div>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+        <p class="muted">No flagged reviews waiting for moderation.</p>
+    {% endif %}
+</div>
+
+<div class="card table-wrap">
+    <h2 style="font-size: 1.15rem; margin-bottom: 0.75rem;">All Submitted Ratings &amp; Reviews ({{ all_ratings|length }})</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Rating ID</th>
+                <th>User</th>
+                <th>Product</th>
+                <th>Rating</th>
+                <th>Review</th>
+                <th>Status</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in all_ratings %}
+            <tr>
+                <td>#{{ item['Rating_ID'] }}</td>
+                <td>@{{ item['Username'] }}</td>
+                <td>{{ item['Product_Name'] }}</td>
+                <td><span class="stars">{{ item['Rating_Value'] }} ★</span></td>
+                <td>{{ item['Review_Text'] or '—' }}</td>
+                <td>
+                    {% if item['Review_Status'] %}
+                        <span class="status-badge status-{{ item['Review_Status']|lower }}">{{ item['Review_Status'] }}</span>
+                    {% else %}
+                        <span class="muted">Rating Only</span>
+                    {% endif %}
+                </td>
+                <td>
+                    <form method="POST" onsubmit="return confirm('Permanently delete this rating and recalculate product average?');">
+                        <input type="hidden" name="action" value="delete_rating">
+                        <input type="hidden" name="rating_id" value="{{ item['Rating_ID'] }}">
+                        <button type="submit" class="btn btn-danger btn-sm">Delete Invalid Rating</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

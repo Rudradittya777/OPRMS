@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Browse Products - OPRMS{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Product Catalog</h1>
+        <p class="muted">Browse products, compare verified average ratings, and share your reviews.</p>
+    </div>
+</div>
+
+<div class="card">
+    <form method="GET" action="{{ url_for('products.index') }}" class="filter-bar">
+        <div class="form-group">
+            <label for="q">Search Products</label>
+            <input type="text" id="q" name="q" value="{{ search_query }}" placeholder="Search by product name or keyword...">
+        </div>
+        <div class="form-group">
+            <label for="category">Category</label>
+            <select id="category" name="category">
+                <option value="">All Categories</option>
+                {% for cat in categories %}
+                    <option value="{{ cat['Category_ID'] }}" {% if selected_category == (cat['Category_ID']|string) %}selected{% endif %}>
+                        {{ cat['Category_Name'] }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="min_rating">Minimum Rating</label>
+            <select id="min_rating" name="min_rating">
+                <option value="">Any Rating</option>
+                <option value="5" {% if selected_min_rating == '5' %}selected{% endif %}>5 Stars Only</option>
+                <option value="4" {% if selected_min_rating == '4' %}selected{% endif %}>4 Stars &amp; Above</option>
+                <option value="3" {% if selected_min_rating == '3' %}selected{% endif %}>3 Stars &amp; Above</option>
+            </select>
+        </div>
+        <div class="inline-form">
+            <button type="submit" class="btn">Apply Filters</button>
+            <a href="{{ url_for('products.index') }}" class="btn btn-secondary">Reset</a>
+        </div>
+    </form>
+</div>
+
+{% if highly_rated and not search_query and not selected_category and not selected_min_rating %}
+<section style="margin-bottom: 1.5rem;">
+    <h2 style="font-size: 1.2rem; margin-bottom: 0.75rem;">★ Highly Rated Products (4.0+ Stars)</h2>
+    <div class="grid">
+        {% for item in highly_rated %}
+        <div class="product-card">
+            <div>
+                <span class="tag">{{ item['Category_Name'] }}</span>
+                <h3 style="margin-top: 0.45rem; font-size: 1.05rem;">{{ item['Product_Name'] }}</h3>
+                <p class="muted" style="margin-top: 0.3rem;">{{ item['Description'][:95] }}{% if item['Description']|length > 95 %}...{% endif %}</p>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <span class="stars">★ {{ "%.2f"|format(item['average_rating']) }}</span>
+                    <span class="muted">({{ item['total_ratings'] }})</span>
+                </div>
+                <span class="price">₹{{ "%.2f"|format(item['Price']) }}</span>
+            </div>
+            <a href="{{ url_for('products.product_detail', product_id=item['Product_ID']) }}" class="btn btn-sm">View &amp; Rate</a>
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+<section>
+    <h2 style="font-size: 1.2rem; margin-bottom: 0.75rem;">All Products ({{ products|length }})</h2>
+    {% if products %}
+        <div class="grid">
+            {% for p in products %}
+            <div class="product-card">
+                <div>
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <span class="tag">{{ p['Category_Name'] }}</span>
+                        <span class="muted">ID #{{ p['Product_ID'] }}</span>
+                    </div>
+                    <h3 style="margin-top: 0.5rem; font-size: 1.08rem;">{{ p['Product_Name'] }}</h3>
+                    <p class="muted" style="margin-top: 0.35rem;">{{ p['Description'][:110] }}{% if p['Description']|length > 110 %}...{% endif %}</p>
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.35rem;">
+                    <div>
+                        <span class="stars">★ {{ "%.2f"|format(p['average_rating']) }}</span>
+                        <span class="muted">({{ p['total_ratings'] }} rating{{ 's' if p['total_ratings'] != 1 else '' }})</span>
+                    </div>
+                    <span class="price">₹{{ "%.2f"|format(p['Price']) }}</span>
+                </div>
+                <a href="{{ url_for('products.product_detail', product_id=p['Product_ID']) }}" class="btn">View Details &amp; Reviews</a>
+            </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="card">
+            <p class="muted">No products matched your search or filter criteria.</p>
+        </div>
+    {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Admin Dashboard - OPRMS{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Administrator Dashboard</h1>
+        <p class="muted">Product rating analytics, moderation metrics, and system reports.</p>
+    </div>
+    <a href="{{ url_for('admin.download_report_csv') }}" class="btn">Download CSV Report</a>
+</div>
+
+<div class="admin-tabs">
+    <a href="{{ url_for('admin.dashboard') }}" class="btn btn-sm">Analytics &amp; Reports</a>
+    <a href="{{ url_for('admin.manage_products') }}" class="btn btn-secondary btn-sm">Manage Products &amp; Categories</a>
+    <a href="{{ url_for('admin.moderation') }}" class="btn btn-secondary btn-sm">Moderation ({{ summary['pending_reports'] + summary['flagged_reviews'] }})</a>
+    <a href="{{ url_for('admin.manage_users') }}" class="btn btn-secondary btn-sm">Manage Users</a>
+</div>
+
+<div class="grid-4">
+    <div class="stat-card">
+        <div class="stat-label">Registered Users</div>
+        <div class="stat-value">{{ summary['total_users'] }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Active Products</div>
+        <div class="stat-value">{{ summary['total_products'] }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Valid Ratings</div>
+        <div class="stat-value">{{ summary['total_ratings'] }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Active Reviews</div>
+        <div class="stat-value">{{ summary['total_reviews'] }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Pending Reports</div>
+        <div class="stat-value" style="color: var(--warning);">{{ summary['pending_reports'] }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Flagged Reviews</div>
+        <div class="stat-value" style="color: var(--danger);">{{ summary['flagged_reviews'] }}</div>
+    </div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem;">
+    <div class="card">
+        <h2 style="font-size: 1.1rem; margin-bottom: 0.75rem;">Highly Rated Products (Avg &ge; 4.0)</h2>
+        {% if highly_rated %}
+            <ul style="list-style: none;">
+                {% for p in highly_rated %}
+                    <li style="padding: 0.45rem 0; border-top: 1px solid var(--border); display: flex; justify-content: space-between;">
+                        <span>{{ p['Product_Name'] }}</span>
+                        <span class="stars">★ {{ "%.2f"|format(p['average_rating']) }} ({{ p['total_ratings'] }})</span>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="muted">No products currently meet the 4.0+ threshold.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2 style="font-size: 1.1rem; margin-bottom: 0.75rem;">Low Rated Products (Avg &lt; 3.0)</h2>
+        {% if low_rated %}
+            <ul style="list-style: none;">
+                {% for p in low_rated %}
+                    <li style="padding: 0.45rem 0; border-top: 1px solid var(--border); display: flex; justify-content: space-between;">
+                        <span>{{ p['Product_Name'] }}</span>
+                        <span style="color: var(--danger); font-weight: 700;">★ {{ "%.2f"|format(p['average_rating']) }} ({{ p['total_ratings'] }})</span>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="muted">No low-rated products found.</p>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card table-wrap">
+    <h2 style="font-size: 1.15rem; margin-bottom: 0.85rem;">Product Rating &amp; Review Statistics</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Product Name</th>
+                <th>Category</th>
+                <th>Avg Rating</th>
+                <th>Total Ratings</th>
+                <th>Total Reviews</th>
+                <th>5★ / 4★ / 3★ / 2★ / 1★</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for p in product_analytics %}
+            <tr>
+                <td>#{{ p['Product_ID'] }}</td>
+                <td><a href="{{ url_for('products.product_detail', product_id=p['Product_ID']) }}">{{ p['Product_Name'] }}</a></td>
+                <td>{{ p['Category_Name'] }}</td>
+                <td><span class="stars">★ {{ "%.2f"|format(p['average_rating']) }}</span></td>
+                <td>{{ p['total_ratings'] }}</td>
+                <td>{{ p['total_reviews'] }}</td>
+                <td>
+                    {{ p['distribution'][5] }} /
+                    {{ p['distribution'][4] }} /
+                    {{ p['distribution'][3] }} /
+                    {{ p['distribution'][2] }} /
+                    {{ p['distribution'][1] }}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

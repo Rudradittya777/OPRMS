@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}My Profile - OPRMS{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>User Profile &amp; Notifications</h1>
+        <p class="muted">Manage your personal information, password, and system notifications.</p>
+    </div>
+    <span class="status-badge status-active">{{ profile_user['Account_Status'] }} ({{ profile_user['Role']|upper }})</span>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem;">
+    <div class="card">
+        <h2 style="font-size: 1.15rem; margin-bottom: 0.85rem;">Profile Details</h2>
+        <form method="POST">
+            <input type="hidden" name="action" value="update_profile">
+            <div class="form-group">
+                <label>Username</label>
+                <input type="text" value="{{ profile_user['Username'] }}" disabled>
+            </div>
+            <div class="form-group">
+                <label for="name">Full Name</label>
+                <input type="text" id="name" name="name" required value="{{ profile_user['Name'] }}">
+            </div>
+            <div class="form-group">
+                <label for="email">Email Address</label>
+                <input type="email" id="email" name="email" required value="{{ profile_user['Email'] }}">
+            </div>
+            <button type="submit" class="btn">Save Profile</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <h2 style="font-size: 1.15rem; margin-bottom: 0.85rem;">Change Password</h2>
+        <form method="POST">
+            <input type="hidden" name="action" value="change_password">
+            <div class="form-group">
+                <label for="current_password">Current Password</label>
+                <input type="password" id="current_password" name="current_password" required>
+            </div>
+            <div class="form-group">
+                <label for="new_password">New Password</label>
+                <input type="password" id="new_password" name="new_password" required minlength="6">
+            </div>
+            <div class="form-group">
+                <label for="confirm_password">Confirm New Password</label>
+                <input type="password" id="confirm_password" name="confirm_password" required minlength="6">
+            </div>
+            <button type="submit" class="btn">Update Password</button>
+        </form>
+    </div>
+</div>
+
+<div class="card">
+    <div class="page-header" style="margin-bottom: 0.75rem;">
+        <h2 style="font-size: 1.15rem;">Notifications ({{ notifications|length }})</h2>
+        {% if unread_notifications > 0 %}
+        <form method="POST">
+            <input type="hidden" name="action" value="mark_notifications_read">
+            <button type="submit" class="btn btn-secondary btn-sm">Mark All as Read</button>
+        </form>
+        {% endif %}
+    </div>
+    {% if notifications %}
+        <ul style="list-style: none;">
+            {% for n in notifications %}
+                <li style="padding: 0.65rem 0; border-top: 1px solid var(--border); display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
+                    <span>
+                        {% if not n['Is_Read'] %}<span class="tag">NEW</span>{% endif %}
+                        {{ n['Message'] }}
+                    </span>
+                    <span class="muted">{{ n['Created_At'] }}</span>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="muted">No notifications yet.</p>
+    {% endif %}
+</div>
+{% endblock %}

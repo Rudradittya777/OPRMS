@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Manage Users - OPRMS Admin{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>User Account Management</h1>
+        <p class="muted">Search registered users and activate or deactivate user accounts.</p>
+    </div>
+</div>
+
+<div class="admin-tabs">
+    <a href="{{ url_for('admin.dashboard') }}" class="btn btn-secondary btn-sm">Analytics &amp; Reports</a>
+    <a href="{{ url_for('admin.manage_products') }}" class="btn btn-secondary btn-sm">Manage Products &amp; Categories</a>
+    <a href="{{ url_for('admin.moderation') }}" class="btn btn-secondary btn-sm">Moderation</a>
+    <a href="{{ url_for('admin.manage_users') }}" class="btn btn-sm">Manage Users</a>
+</div>
+
+<div class="card">
+    <form method="GET" class="filter-bar">
+        <div class="form-group">
+            <label for="q">Search Users</label>
+            <input type="text" id="q" name="q" value="{{ query }}" placeholder="Search by name, username, or email...">
+        </div>
+        <div class="inline-form">
+            <button type="submit" class="btn">Search</button>
+            <a href="{{ url_for('admin.manage_users') }}" class="btn btn-secondary">Reset</a>
+        </div>
+    </form>
+</div>
+
+<div class="card table-wrap">
+    <table>
+        <thead>
+            <tr>
+                <th>User ID</th>
+                <th>Name</th>
+                <th>Username</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for u in users %}
+            <tr>
+                <td>#{{ u['User_ID'] }}</td>
+                <td>{{ u['Name'] }}</td>
+                <td>@{{ u['Username'] }}</td>
+                <td>{{ u['Email'] }}</td>
+                <td>{{ u['Role']|upper }}</td>
+                <td>
+                    <span class="status-badge status-{{ u['Account_Status']|lower }}">{{ u['Account_Status'] }}</span>
+                </td>
+                <td>
+                    {% if u['User_ID'] != current_user['User_ID'] %}
+                    <form method="POST">
+                        <input type="hidden" name="user_id" value="{{ u['User_ID'] }}">
+                        {% if u['Account_Status'] == 'Active' %}
+                            <input type="hidden" name="new_status" value="Inactive">
+                            <button type="submit" class="btn btn-danger btn-sm">Deactivate</button>
+                        {% else %}
+                            <input type="hidden" name="new_status" value="Active">
+                            <button type="submit" class="btn btn-sm">Activate</button>
+                        {% endif %}
+                    </form>
+                    {% else %}
+                        <span class="muted">Current Admin</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Login - OPRMS{% endblock %}
+
+{% block content %}
+<div class="card auth-box">
+    <h1 style="font-size: 1.5rem; margin-bottom: 0.35rem;">Sign In to OPRMS</h1>
+    <p class="muted" style="margin-bottom: 1rem;">Log in with your username or email address.</p>
+
+    <form method="POST">
+        <div class="form-group">
+            <label for="identifier">Username or Email</label>
+            <input type="text" id="identifier" name="identifier" required autofocus placeholder="e.g. rudra or admin@oprms.local">
+        </div>
+        <div class="form-group">
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" required>
+        </div>
+        <button type="submit" class="btn" style="width: 100%;">Log In</button>
+    </form>
+
+    <div style="margin-top: 1rem; font-size: 0.88rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+        <a href="{{ url_for('auth.recover_password') }}">Forgot Password?</a>
+        <a href="{{ url_for('auth.register') }}">Create an Account</a>
+    </div>
+
+    <div style="margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid var(--border); font-size: 0.82rem;" class="muted">
+        <strong>Demo Accounts:</strong><br>
+        User: <code>rudra</code> / <code>User@123</code><br>
+        Admin: <code>admin</code> / <code>Admin@123</code>
+    </div>
+</div>
+{% endblock %}

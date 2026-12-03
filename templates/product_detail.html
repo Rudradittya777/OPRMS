@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}{{ product['Product_Name'] }} - OPRMS{% endblock %}
+
+{% block content %}
+<div style="margin-bottom: 1rem;">
+    <a href="{{ url_for('products.index') }}">&larr; Back to Product Catalog</a>
+</div>
+
+<div class="card">
+    <div class="page-header" style="margin-bottom: 0.75rem;">
+        <div>
+            <span class="tag">{{ product['Category_Name'] }}</span>
+            <h1 style="margin-top: 0.4rem;">{{ product['Product_Name'] }}</h1>
+            <p class="muted">Product ID: #{{ product['Product_ID'] }}</p>
+        </div>
+        <div style="text-align: right;">
+            <div class="price" style="font-size: 1.4rem;">₹{{ "%.2f"|format(product['Price']) }}</div>
+            <div class="stars" style="font-size: 1.1rem;">★ {{ "%.2f"|format(stats['average_rating']) }} / 5.00</div>
+            <div class="muted">{{ stats['total_ratings'] }} total rating{{ 's' if stats['total_ratings'] != 1 else '' }}</div>
+        </div>
+    </div>
+    <p>{{ product['Description'] }}</p>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem;">
+    <div class="card">
+        <h2 style="font-size: 1.15rem; margin-bottom: 0.9rem;">Rating Distribution</h2>
+        {% for star in [5, 4, 3, 2, 1] %}
+            {% set count = stats['distribution'][star] %}
+            {% set pct = (count / stats['total_ratings'] * 100) if stats['total_ratings'] > 0 else 0 %}
+            <div class="dist-row">
+                <span style="width: 48px; font-weight: 600;">{{ star }} ★</span>
+                <div class="dist-bar-wrap">
+                    <div class="dist-bar-fill" style="width: {{ pct }}%;"></div>
+                </div>
+                <span style="width: 34px; text-align: right;" class="muted">{{ count }}</span>
+            </div>
+        {% endfor %}
+    </div>
+
+    <div class="card">
+        <h2 style="font-size: 1.15rem; margin-bottom: 0.75rem;">
+            {% if user_rating %}Update Your Rating &amp; Review{% else %}Submit a Rating &amp; Review{% endif %}
+        </h2>
+        {% if current_user %}
+            <form method="POST" action="{{ url_for('ratings.submit_feedback', product_id=product['Product_ID']) }}">
+                <div class="form-group">
+                    <label for="rating">Star Rating (1 to 5)</label>
+                    <select id="rating" name="rating" required>
+                        <option value="">-- Select Stars --</option>
+                        {% for s in [5, 4, 3, 2, 1] %}
+                            <option value="{{ s }}" {% if user_rating and user_rating['Rating_Value'] == s %}selected{% endif %}>
+                                {{ s }} Star{{ 's' if s > 1 else '' }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="review_text">Written Review</label>
+                    <textarea id="review_text" name="review_text" required placeholder="Share your honest experience with this product...">{{ user_review['Review_Text'] if user_review else '' }}</textarea>
+                </div>
+                <div class="inline-form">
+                    <button type="submit" class="btn">
+                        {% if user_rating %}Update Feedback{% else %}Submit Feedback{% endif %}
+                    </button>
+                </div>
+            </form>
+
+            {% if user_rating %}
+            <form method="POST" action="{{ url_for('ratings.delete_rating', product_id=product['Product_ID']) }}" style="margin-top: 0.75rem;" onsubmit="return confirm('Delete your rating and review for this product?');">
+                <input type="hidden" name="target" value="both">
+                <button type="submit" class="btn btn-danger btn-sm">Delete My Rating &amp; Review</button>
+            </form>
+            {% endif %}
+        {% else %}
+            <p class="muted" style="margin-bottom: 0.75rem;">Please log in to submit a star rating or written review.</p>
+            <a href="{{ url_for('auth.login', next=request.full_path) }}" class="btn">Log In to Rate</a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card">
+    <div class="page-header" style="margin-bottom: 1rem;">
+        <h2 style="font-size: 1.2rem;">Customer Reviews ({{ reviews|length }})</h2>
+        <form method="GET" action="{{ url_for('products.product_detail', product_id=product['Product_ID']) }}" class="inline-form">
+            <label for="sort">Sort by:</label>
+            <select id="sort" name="sort" onchange="this.form.submit()" style="width: auto;">
+                <option value="recent" {% if sort_by == 'recent' %}selected{% endif %}>Most Recent</option>
+                <option value="highest" {% if sort_by == 'highest' %}selected{% endif %}>Highest Rating</option>
+                <option value="lowest" {% if sort_by == 'lowest' %}selected{% endif %}>Lowest Rating</option>
+            </select>
+        </form>
+    </div>
+
+    {% if reviews %}
+        {% for rv in reviews %}
+        <div class="review-item">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+                <div>
+                    <strong>{{ rv['Author_Name'] }}</strong>
+                    <span class="muted">(@{{ rv['Author_Username'] }})</span>
+                    {% if rv['Rating_Value'] %}
+                        <span class="stars" style="margin-left: 0.5rem;">{{ "★" * rv['Rating_Value'] }}{{ "☆" * (5 - rv['Rating_Value']) }}</span>
+                    {% endif %}
+                    {% if rv['Review_Status'] == 'Flagged' %}
+                        <span class="status-badge status-flagged">Flagged for Moderation</span>
+                    {% endif %}
+                </div>
+                <span class="muted">{{ rv['Review_Date'] }}</span>
+            </div>
+            <p style="margin-top: 0.5rem;">{{ rv['Review_Text'] }}</p>
+
+            {% if current_user and current_user['User_ID'] != rv['User_ID'] %}
+                <details style="margin-top: 0.5rem;">
+                    <summary class="muted" style="cursor: pointer; font-size: 0.82rem;">Report inappropriate review</summary>
+                    <form method="POST" action="{{ url_for('ratings.report_review', review_id=rv['Review_ID']) }}" class="inline-form" style="margin-top: 0.45rem; width: 100%;">
+                        <input type="text" name="reason" required placeholder="Reason for reporting (e.g., spam, abusive language, misleading)..." style="flex: 1;">
+                        <button type="submit" class="btn btn-secondary btn-sm">Submit Report</button>
+                    </form>
+                </details>
+            {% endif %}
+        </div>
+        {% endfor %}
+    {% else %}
+        <p class="muted">No reviews yet. Be the first to review this product!</p>
+    {% endif %}
+</div>
+{% endblock %}
