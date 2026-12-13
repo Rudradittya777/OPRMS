@@ -3,8 +3,8 @@
 
 {% block content %}
 <div class="card auth-box">
-    <h1 style="font-size: 1.5rem; margin-bottom: 0.35rem;">Sign In to OPRMS</h1>
-    <p class="muted" style="margin-bottom: 1rem;">Log in with your username or email address.</p>
+    <h1 style="font-size: 1.5rem; margin-bottom: 0.35rem;">User Sign In</h1>
+    <p class="muted" style="margin-bottom: 1rem;">Log in with your username or email to rate and review products.</p>
 
     <form method="POST">
         <div class="form-group">
@@ -23,7 +23,11 @@
         <a href="{{ url_for('auth.register') }}">Create an Account</a>
     </div>
 
-    <div style="margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid var(--border); font-size: 0.82rem;" class="muted">
+    <div style="margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border); font-size: 0.85rem; text-align: center;">
+        Administrator? <a href="{{ url_for('auth.admin_login') }}">Sign in via Admin Login</a>
+    </div>
+
+    <div style="margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border); font-size: 0.82rem;" class="muted">
         <strong>Demo User Account:</strong><br>
         User: <code>rudra</code> / <code>User@123</code>
     </div>

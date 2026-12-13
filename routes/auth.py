@@ -267,10 +267,21 @@ def cancel_register_otp():
     return redirect(url_for("auth.register"))
 
 
-@auth_bp.route("/login", methods=["GET", "POST"])
-def login():
-    """Authenticate user or admin by username or email (SRS 3.2.1.2, 3.2.9.1)."""
-    if get_current_user() is not None:
+def _handle_login(admin_portal=False):
+    """Shared authentication handler enforcing separate user and admin login panels."""
+    template = "admin_login.html" if admin_portal else "login.html"
+    current = get_current_user()
+    if current is not None:
+        if admin_portal:
+            if is_admin_user(current):
+                return redirect(url_for("admin.dashboard"))
+            flash(
+                "Please log out of your user account before signing into the Admin Login panel.",
+                "warning",
+            )
+            return redirect(url_for("products.index"))
+        if is_admin_user(current):
+            return redirect(url_for("admin.dashboard"))
         return redirect(url_for("products.index"))
 
     if request.method == "POST":
@@ -279,7 +290,7 @@ def login():
 
         if not identifier or not password:
             flash("Please enter both username/email and password.", "danger")
-            return render_template("login.html")
+            return render_template(template)
 
         db = get_db()
         user = db.execute(
@@ -289,32 +300,62 @@ def login():
 
         if user is None or not check_password_hash(user["Password"], password):
             flash("Invalid username/email or password.", "danger")
-            return render_template("login.html")
+            return render_template(template)
 
         if user["Account_Status"] != "Active":
             flash("Your account has been deactivated. Contact an administrator.", "danger")
-            return render_template("login.html")
+            return render_template(template)
+
+        user_is_admin = is_admin_user(user)
+        if admin_portal and not user_is_admin:
+            flash(
+                "Access denied: Only the authorized administrator can sign in here.",
+                "danger",
+            )
+            return render_template(template)
+
+        if not admin_portal and user_is_admin:
+            flash(
+                "Administrator accounts must sign in through the Admin Login panel.",
+                "warning",
+            )
+            return redirect(url_for("auth.admin_login"))
 
         session.clear()
         session["user_id"] = user["User_ID"]
-        session["role"] = "admin" if is_admin_user(user) else "user"
+        session["role"] = "admin" if user_is_admin else "user"
         flash(f"Welcome back, {user['Name']}!", "success")
 
         next_url = request.args.get("next") or request.form.get("next")
-        if next_url and next_url.startswith("/"):
+        if next_url and next_url.startswith("/") and not next_url.startswith("//"):
             return redirect(next_url)
-        if is_admin_user(user):
+        if admin_portal:
             return redirect(url_for("admin.dashboard"))
         return redirect(url_for("products.index"))
 
-    return render_template("login.html")
+    return render_template(template)
+
+
+@auth_bp.route("/login", methods=["GET", "POST"])
+def login():
+    """Authenticate standard users by username or email (SRS 3.2.1.2)."""
+    return _handle_login(admin_portal=False)
+
+
+@auth_bp.route("/admin/login", methods=["GET", "POST"])
+def admin_login():
+    """Dedicated login panel for the authorized administrator (SRS 3.2.9.1)."""
+    return _handle_login(admin_portal=True)
 
 
 @auth_bp.route("/logout")
 def logout():
     """Terminate the active session (SRS 3.2.1.4)."""
+    was_admin = is_admin_user(get_current_user())
     session.clear()
     flash("You have been logged out securely.", "info")
+    if was_admin:
+        return redirect(url_for("auth.admin_login"))
     return redirect(url_for("products.index"))
 
 

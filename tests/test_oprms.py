@@ -63,6 +63,13 @@ class OPRMSTestCase(unittest.TestCase):
             follow_redirects=True,
         )
 
+    def _admin_login(self, identifier, password):
+        return self.client.post(
+            "/admin/login",
+            data={"identifier": identifier, "password": password},
+            follow_redirects=True,
+        )
+
     @staticmethod
     def _extract_otp_from_request(req):
         payload = json.loads(req.data.decode("utf-8"))
@@ -236,8 +243,12 @@ class OPRMSTestCase(unittest.TestCase):
         self.assertIn(b"Administrator privileges required", denied.data)
         self.client.get("/logout")
 
-        # Admin removes the flagged review
-        self._login("admin", "Admin@123")
+        # Admin cannot log in via standard /login panel
+        wrong_panel = self._login("admin", "Admin@123")
+        self.assertIn(b"Admin Login panel", wrong_panel.data)
+
+        # Admin removes the flagged review after signing into /admin/login
+        self._admin_login("admin", "Admin@123")
         with self.app.app_context():
             db = get_db()
             rv = db.execute(
@@ -267,7 +278,7 @@ class OPRMSTestCase(unittest.TestCase):
         self.assertIn(b"Sony WH-1000XM5", hist.data)
         self.client.get("/logout")
 
-        self._login("admin", "Admin@123")
+        self._admin_login("admin", "Admin@123")
         csv_resp = self.client.get("/admin/report/csv")
         self.assertEqual(csv_resp.status_code, 200)
         self.assertIn(b"Product_ID,Product_Name,Category", csv_resp.data)
@@ -486,6 +497,10 @@ class OPRMSTestCase(unittest.TestCase):
         self.assertEqual(self.client.get("/register").status_code, 200)
         self.assertEqual(self.client.get("/recover-password").status_code, 200)
         self.assertEqual(self.client.get("/login").status_code, 200)
+        self.assertEqual(self.client.get("/admin/login").status_code, 200)
+
+        unauth_admin = self.client.get("/admin/", follow_redirects=True)
+        self.assertIn(b"Administrator Sign In", unauth_admin.data)
 
         # Direct access to OTP verification without session redirects cleanly
         reg_guard = self.client.get("/register/verify-otp", follow_redirects=True)
@@ -528,6 +543,13 @@ class OPRMSTestCase(unittest.TestCase):
                     "UPDATE users SET Role = 'admin', Account_Status = 'Active' WHERE Username = 'rudra'"
                 )
                 db.commit()
+
+            rudra_admin_portal = client.post(
+                "/admin/login",
+                data={"identifier": "rudra", "password": "User@123"},
+                follow_redirects=True,
+            )
+            self.assertIn(b"Only the authorized administrator can sign in here", rudra_admin_portal.data)
 
             rudra_login = client.post(
                 "/login",
@@ -575,8 +597,18 @@ class OPRMSTestCase(unittest.TestCase):
                     ["rudradittyabhattacharjee777@gmail.com"],
                 )
 
-            admin_login = client.post(
+            blocked_user_login = client.post(
                 "/login",
+                data={
+                    "identifier": "rudradittyabhattacharjee777@gmail.com",
+                    "password": "MyAdminPassword123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"Admin Login panel", blocked_user_login.data)
+
+            admin_login = client.post(
+                "/admin/login",
                 data={
                     "identifier": "rudradittyabhattacharjee777@gmail.com",
                     "password": "MyAdminPassword123",

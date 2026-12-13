@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Admin Login - OPRMS{% endblock %}
+
+{% block content %}
+<div class="card auth-box" style="border-top: 4px solid #0f172a;">
+    <span class="tag" style="background: #0f172a; color: #fbbf24; margin-bottom: 0.65rem;">&#9733; ADMIN PORTAL</span>
+    <h1 style="font-size: 1.5rem; margin-bottom: 0.35rem;">Administrator Sign In</h1>
+    <p class="muted" style="margin-bottom: 1rem;">Restricted access for the authorized OPRMS administrator account.</p>
+
+    <form method="POST">
+        <div class="form-group">
+            <label for="identifier">Admin Email or Username</label>
+            <input type="text" id="identifier" name="identifier" required autofocus placeholder="Enter administrator email or username">
+        </div>
+        <div class="form-group">
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" required>
+        </div>
+        <button type="submit" class="btn" style="width: 100%; background: #0f172a;">Log In to Admin Panel</button>
+    </form>
+
+    <div style="margin-top: 1rem; font-size: 0.88rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+        <a href="{{ url_for('auth.recover_password') }}">Forgot Password?</a>
+        <a href="{{ url_for('auth.login') }}">&larr; Standard User Login</a>
+    </div>
+</div>
+{% endblock %}

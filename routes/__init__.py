@@ -48,7 +48,7 @@ def admin_required(view):
         user = get_current_user()
         if user is None:
             flash("Please log in as an administrator.", "warning")
-            return redirect(url_for("auth.login", next=request.full_path))
+            return redirect(url_for("auth.admin_login", next=request.full_path))
         if not is_admin_user(user):
             flash("Access denied: Administrator privileges required.", "danger")
             return redirect(url_for("products.index"))
