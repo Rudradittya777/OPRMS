@@ -99,6 +99,7 @@ class OPRMSTestCase(unittest.TestCase):
                     "name": "Test Student",
                     "username": "student1",
                     "email": "student1@oprms.local",
+                    "mobile_number": "9811111111",
                     "password": "Password123",
                     "confirm_password": "Password123",
                 },
@@ -143,6 +144,7 @@ class OPRMSTestCase(unittest.TestCase):
                     "name": "Test Student",
                     "username": "student1",
                     "email": "student1@oprms.local",
+                    "mobile_number": "9811111111",
                     "password": "Password123",
                     "confirm_password": "Password123",
                 },
@@ -296,6 +298,7 @@ class OPRMSTestCase(unittest.TestCase):
                 "name": "No Config",
                 "username": "noconfig1",
                 "email": "noconfig@oprms.local",
+                "mobile_number": "9822222222",
                 "password": "Password123",
                 "confirm_password": "Password123",
             },
@@ -324,6 +327,7 @@ class OPRMSTestCase(unittest.TestCase):
                     "name": "OTP Security User",
                     "username": "otpsec",
                     "email": "otpsec@oprms.local",
+                    "mobile_number": "9833333333",
                     "password": "Password123",
                     "confirm_password": "Password123",
                 },
@@ -576,6 +580,7 @@ class OPRMSTestCase(unittest.TestCase):
                         "name": "Rudradittya Bhattacharjee",
                         "username": "rudradittyabhattacharjee777@gmail.com",
                         "email": "rudradittyabhattacharjee777@gmail.com",
+                        "mobile_number": "9844444444",
                         "password": "MyAdminPassword123",
                         "confirm_password": "MyAdminPassword123",
                     },
@@ -642,6 +647,21 @@ class OPRMSTestCase(unittest.TestCase):
             return _FakeHTTPResponse()
 
         with patch("email_service.urllib.request.urlopen", side_effect=fake_urlopen):
+            # Missing mobile number is rejected
+            missing_mob = self.client.post(
+                "/register",
+                data={
+                    "name": "Mobile User",
+                    "username": "mobuser",
+                    "email": "mobuser@oprms.local",
+                    "mobile_number": "",
+                    "password": "Password123",
+                    "confirm_password": "Password123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"All registration fields are required", missing_mob.data)
+
             # Invalid mobile rejected
             bad_mob = self.client.post(
                 "/register",

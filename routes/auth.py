@@ -106,23 +106,21 @@ def register():
         password = request.form.get("password", "")
         confirm_password = request.form.get("confirm_password", "")
 
-        if not name or not username or not email or not password:
-            flash("Name, username, email, and password are required.", "danger")
+        if not name or not username or not email or not raw_mobile or not password:
+            flash("All registration fields are required.", "danger")
             return render_template("register.html", form=request.form)
 
         if not EMAIL_REGEX.match(email):
             flash("Please enter a valid email address.", "danger")
             return render_template("register.html", form=request.form)
 
-        mobile_number = None
-        if raw_mobile:
-            mobile_number = normalize_mobile(raw_mobile)
-            if mobile_number is None:
-                flash(
-                    "Please enter a valid mobile number (10 to 15 digits, optional + country code).",
-                    "danger",
-                )
-                return render_template("register.html", form=request.form)
+        mobile_number = normalize_mobile(raw_mobile)
+        if mobile_number is None:
+            flash(
+                "Please enter a valid mobile number (10 to 15 digits, optional + country code).",
+                "danger",
+            )
+            return render_template("register.html", form=request.form)
 
         if len(password) < 6:
             flash("Password must be at least 6 characters long.", "danger")
