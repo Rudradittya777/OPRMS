@@ -410,9 +410,12 @@ def manage_users():
     sql = "SELECT * FROM users"
     params = []
     if query:
-        sql += " WHERE lower(Name) LIKE ? OR lower(Username) LIKE ? OR lower(Email) LIKE ?"
+        sql += (
+            " WHERE lower(Name) LIKE ? OR lower(Username) LIKE ? "
+            "OR lower(Email) LIKE ? OR COALESCE(Mobile_Number, '') LIKE ?"
+        )
         like = f"%{query.lower()}%"
-        params.extend([like, like, like])
+        params.extend([like, like, like, like])
     sql += " ORDER BY User_ID ASC"
 
     users = db.execute(sql, params).fetchall()

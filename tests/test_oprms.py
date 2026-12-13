@@ -633,6 +633,120 @@ class OPRMSTestCase(unittest.TestCase):
             if os.path.exists(db_path):
                 os.remove(db_path)
 
+    def test_13_mobile_number_registration_login_profile_and_recovery(self):
+        captured = []
+
+        def fake_urlopen(req, timeout=15):
+            otp, payload = self._extract_otp_from_request(req)
+            captured.append((otp, payload))
+            return _FakeHTTPResponse()
+
+        with patch("email_service.urllib.request.urlopen", side_effect=fake_urlopen):
+            # Invalid mobile rejected
+            bad_mob = self.client.post(
+                "/register",
+                data={
+                    "name": "Mobile User",
+                    "username": "mobuser",
+                    "email": "mobuser@oprms.local",
+                    "mobile_number": "123",
+                    "password": "Password123",
+                    "confirm_password": "Password123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"valid mobile number", bad_mob.data)
+            self.assertEqual(len(captured), 0)
+
+            # Valid mobile (with formatting) normalizes cleanly and registers after email OTP
+            reg_ok = self.client.post(
+                "/register",
+                data={
+                    "name": "Mobile User",
+                    "username": "mobuser",
+                    "email": "mobuser@oprms.local",
+                    "mobile_number": "+91 98765-43210",
+                    "password": "Password123",
+                    "confirm_password": "Password123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"Verify Your Email", reg_ok.data)
+            self.client.post(
+                "/register/verify-otp",
+                data={"otp_code": captured[0][0]},
+                follow_redirects=True,
+            )
+
+            # Duplicate mobile rejected
+            dup_mob = self.client.post(
+                "/register",
+                data={
+                    "name": "Other User",
+                    "username": "otheruser",
+                    "email": "other@oprms.local",
+                    "mobile_number": "+919876543210",
+                    "password": "Password123",
+                    "confirm_password": "Password123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"mobile number is already registered", dup_mob.data)
+
+            # Standard /login accepts formatted mobile number
+            mob_login = self._login("+91 98765 43210", "Password123")
+            self.assertIn(b"Welcome back, Mobile User", mob_login.data)
+
+            # Profile updates mobile number
+            prof_upd = self.client.post(
+                "/profile",
+                data={
+                    "action": "update_profile",
+                    "name": "Mobile User",
+                    "email": "mobuser@oprms.local",
+                    "mobile_number": "9876500000",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"Profile updated successfully", prof_upd.data)
+            self.client.get("/logout")
+
+            # Forgot password using mobile number sends OTP to registered email
+            rec_req = self.client.post(
+                "/recover-password",
+                data={"identifier": "98765 00000", "username": "mobuser"},
+                follow_redirects=True,
+            )
+            self.assertIn(b"Verify OTP &amp; Reset Password", rec_req.data)
+            self.assertEqual(len(captured), 2)
+            self.assertEqual(captured[1][1]["to"][0]["email"], "mobuser@oprms.local")
+
+            rec_ok = self.client.post(
+                "/recover-password/verify",
+                data={
+                    "otp_code": captured[1][0],
+                    "new_password": "NewMobilePass123",
+                    "confirm_password": "NewMobilePass123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"Password reset successfully", rec_ok.data)
+
+            # Log in with updated mobile + new password
+            new_mob_login = self._login("9876500000", "NewMobilePass123")
+            self.assertIn(b"Welcome back, Mobile User", new_mob_login.data)
+            self.client.get("/logout")
+
+        # Admin login portal stays strictly by email/username (never mobile number)
+        with self.app.app_context():
+            db = get_db()
+            db.execute(
+                "UPDATE users SET Mobile_Number = '+919999988888' WHERE lower(Email) = 'admin@oprms.local'"
+            )
+            db.commit()
+        admin_mob_denied = self._admin_login("+919999988888", "Admin@123")
+        self.assertIn(b"Invalid username/email or password", admin_mob_denied.data)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

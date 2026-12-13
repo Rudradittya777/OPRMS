@@ -60,6 +60,7 @@ def init_db(db_path=None, only_admin_email=None):
             Name TEXT NOT NULL,
             Username TEXT NOT NULL UNIQUE,
             Email TEXT NOT NULL UNIQUE,
+            Mobile_Number TEXT,
             Password TEXT NOT NULL,
             Account_Status TEXT NOT NULL DEFAULT 'Active' CHECK (Account_Status IN ('Active', 'Inactive')),
             Role TEXT NOT NULL DEFAULT 'user' CHECK (Role IN ('user', 'admin')),
@@ -140,6 +141,21 @@ def init_db(db_path=None, only_admin_email=None):
 
         CREATE INDEX IF NOT EXISTS idx_email_otps_lookup
             ON email_otps (Email, Purpose, Is_Used);
+        """
+    )
+
+    # Migrate existing databases safely before creating unique mobile index
+    user_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+    }
+    if "Mobile_Number" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN Mobile_Number TEXT;")
+
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_users_mobile_unique
+            ON users (Mobile_Number)
+            WHERE Mobile_Number IS NOT NULL AND Mobile_Number != '';
         """
     )
 

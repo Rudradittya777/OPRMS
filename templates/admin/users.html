@@ -20,7 +20,7 @@
     <form method="GET" class="filter-bar">
         <div class="form-group">
             <label for="q">Search Users</label>
-            <input type="text" id="q" name="q" value="{{ query }}" placeholder="Search by name, username, or email...">
+            <input type="text" id="q" name="q" value="{{ query }}" placeholder="Search by name, username, email, or mobile...">
         </div>
         <div class="inline-form">
             <button type="submit" class="btn">Search</button>
@@ -37,6 +37,7 @@
                 <th>Name</th>
                 <th>Username</th>
                 <th>Email</th>
+                <th>Mobile</th>
                 <th>Role</th>
                 <th>Status</th>
                 <th>Action</th>
@@ -49,6 +50,7 @@
                 <td>{{ u['Name'] }}</td>
                 <td>@{{ u['Username'] }}</td>
                 <td>{{ u['Email'] }}</td>
+                <td>{{ u['Mobile_Number'] or '—' }}</td>
                 <td>{{ u['Role']|upper }}</td>
                 <td>
                     <span class="status-badge status-{{ u['Account_Status']|lower }}">{{ u['Account_Status'] }}</span>

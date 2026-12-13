@@ -27,6 +27,53 @@ from routes import get_current_user, is_admin_user, login_required
 auth_bp = Blueprint("auth", __name__)
 
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MOBILE_CLEAN_REGEX = re.compile(r"[\s\-().]+")
+
+
+def normalize_mobile(raw_mobile):
+    """Normalize a mobile number to optional '+' plus 10-15 ASCII digits, or None if invalid."""
+    cleaned = MOBILE_CLEAN_REGEX.sub("", (raw_mobile or "").strip())
+    if not cleaned or not cleaned.isascii():
+        return None
+    if cleaned.startswith("+"):
+        digits = cleaned[1:]
+        return ("+" + digits) if digits.isdigit() and 10 <= len(digits) <= 15 else None
+    return cleaned if cleaned.isdigit() and 10 <= len(cleaned) <= 15 else None
+
+
+def _mask_email(email):
+    """Return a partially masked email address for recovery feedback."""
+    local, _, domain = (email or "").partition("@")
+    if not local or not domain:
+        return email
+    if len(local) <= 2:
+        return f"{local[0]}**@{domain}"
+    return f"{local[0]}{'*' * min(len(local) - 2, 5)}{local[-1]}@{domain}"
+
+
+def _find_duplicate_contact(db, username, email, mobile_number, exclude_user_id=None):
+    """Check whether username, email, or mobile number is already used by another user."""
+    clauses = ["lower(Email) = ?"]
+    params = [email]
+    if username is not None:
+        clauses.append("lower(Username) = ?")
+        params.append(username)
+    if mobile_number:
+        clauses.append("Mobile_Number = ?")
+        params.append(mobile_number)
+
+    sql = f"SELECT User_ID, Username, Email, Mobile_Number FROM users WHERE ({' OR '.join(clauses)})"
+    if exclude_user_id is not None:
+        sql += " AND User_ID != ?"
+        params.append(exclude_user_id)
+    row = db.execute(sql, params).fetchone()
+    if row is None:
+        return None
+    if mobile_number and row["Mobile_Number"] == mobile_number:
+        return "That mobile number is already registered to another account."
+    if username is not None:
+        return "Username or email is already registered."
+    return "That email address is already used by another account."
 
 
 def _otp_ui_context(db, email, purpose):
@@ -55,16 +102,27 @@ def register():
         name = request.form.get("name", "").strip()
         username = request.form.get("username", "").strip().lower()
         email = request.form.get("email", "").strip().lower()
+        raw_mobile = request.form.get("mobile_number", "").strip()
         password = request.form.get("password", "")
         confirm_password = request.form.get("confirm_password", "")
 
         if not name or not username or not email or not password:
-            flash("All registration fields are required.", "danger")
+            flash("Name, username, email, and password are required.", "danger")
             return render_template("register.html", form=request.form)
 
         if not EMAIL_REGEX.match(email):
             flash("Please enter a valid email address.", "danger")
             return render_template("register.html", form=request.form)
+
+        mobile_number = None
+        if raw_mobile:
+            mobile_number = normalize_mobile(raw_mobile)
+            if mobile_number is None:
+                flash(
+                    "Please enter a valid mobile number (10 to 15 digits, optional + country code).",
+                    "danger",
+                )
+                return render_template("register.html", form=request.form)
 
         if len(password) < 6:
             flash("Password must be at least 6 characters long.", "danger")
@@ -75,18 +133,16 @@ def register():
             return render_template("register.html", form=request.form)
 
         db = get_db()
-        existing = db.execute(
-            "SELECT User_ID FROM users WHERE lower(Username) = ? OR lower(Email) = ?",
-            (username, email),
-        ).fetchone()
-        if existing:
-            flash("Username or email is already registered.", "danger")
+        conflict_msg = _find_duplicate_contact(db, username, email, mobile_number)
+        if conflict_msg:
+            flash(conflict_msg, "danger")
             return render_template("register.html", form=request.form)
 
         payload = {
             "name": name,
             "username": username,
             "email": email,
+            "mobile_number": mobile_number,
             "password_hash": generate_password_hash(password),
         }
 
@@ -145,14 +201,13 @@ def verify_register_otp():
         if not ok:
             flash(err_msg, "danger")
         else:
-            existing = db.execute(
-                "SELECT User_ID FROM users WHERE lower(Username) = ? OR lower(Email) = ?",
-                (payload["username"], payload["email"]),
-            ).fetchone()
-            if existing:
+            conflict_msg = _find_duplicate_contact(
+                db, payload["username"], payload["email"], payload.get("mobile_number")
+            )
+            if conflict_msg:
                 db.commit()
                 session.pop("pending_register_otp", None)
-                flash("Username or email is already registered.", "danger")
+                flash(conflict_msg, "danger")
                 return redirect(url_for("auth.register"))
 
             try:
@@ -172,13 +227,14 @@ def verify_register_otp():
                     )
                 db.execute(
                     """
-                    INSERT INTO users (Name, Username, Email, Password, Account_Status, Role, Created_At)
-                    VALUES (?, ?, ?, ?, 'Active', ?, ?)
+                    INSERT INTO users (Name, Username, Email, Mobile_Number, Password, Account_Status, Role, Created_At)
+                    VALUES (?, ?, ?, ?, ?, 'Active', ?, ?)
                     """,
                     (
                         payload["name"],
                         payload["username"],
                         payload["email"],
+                        payload.get("mobile_number"),
                         payload["password_hash"],
                         assigned_role,
                         now,
@@ -225,13 +281,12 @@ def resend_register_otp():
         return redirect(url_for("auth.register"))
 
     payload = json.loads(record["Payload_JSON"])
-    existing = db.execute(
-        "SELECT User_ID FROM users WHERE lower(Username) = ? OR lower(Email) = ?",
-        (payload["username"], payload["email"]),
-    ).fetchone()
-    if existing:
+    conflict_msg = _find_duplicate_contact(
+        db, payload["username"], payload["email"], payload.get("mobile_number")
+    )
+    if conflict_msg:
         session.pop("pending_register_otp", None)
-        flash("Username or email is already registered.", "danger")
+        flash(conflict_msg, "danger")
         return redirect(url_for("auth.register"))
 
     try:
@@ -285,18 +340,32 @@ def _handle_login(admin_portal=False):
         return redirect(url_for("products.index"))
 
     if request.method == "POST":
-        identifier = request.form.get("identifier", "").strip().lower()
+        raw_identifier = request.form.get("identifier", "").strip()
+        identifier = raw_identifier.lower()
         password = request.form.get("password", "")
 
         if not identifier or not password:
-            flash("Please enter both username/email and password.", "danger")
+            flash("Please enter both your login ID and password.", "danger")
             return render_template(template)
 
         db = get_db()
-        user = db.execute(
-            "SELECT * FROM users WHERE lower(Username) = ? OR lower(Email) = ?",
-            (identifier, identifier),
-        ).fetchone()
+        if admin_portal:
+            user = db.execute(
+                "SELECT * FROM users WHERE lower(Username) = ? OR lower(Email) = ?",
+                (identifier, identifier),
+            ).fetchone()
+        else:
+            mobile_lookup = normalize_mobile(raw_identifier)
+            if mobile_lookup:
+                user = db.execute(
+                    "SELECT * FROM users WHERE lower(Username) = ? OR lower(Email) = ? OR Mobile_Number = ?",
+                    (identifier, identifier, mobile_lookup),
+                ).fetchone()
+            else:
+                user = db.execute(
+                    "SELECT * FROM users WHERE lower(Username) = ? OR lower(Email) = ?",
+                    (identifier, identifier),
+                ).fetchone()
 
         if user is None or not check_password_hash(user["Password"], password):
             flash("Invalid username/email or password.", "danger")
@@ -361,37 +430,59 @@ def logout():
 
 @auth_bp.route("/recover-password", methods=["GET", "POST"])
 def recover_password():
-    """Initiate password recovery by sending an email OTP after checking email + username (SRS 3.2.1.3)."""
+    """Initiate password recovery via email/mobile + username and send email OTP (SRS 3.2.1.3)."""
     if request.method == "POST":
-        email = request.form.get("email", "").strip().lower()
+        raw_contact = (
+            request.form.get("identifier") or request.form.get("email") or ""
+        ).strip()
+        contact_lower = raw_contact.lower()
         username = request.form.get("username", "").strip().lower()
 
-        if not email or not username:
-            flash("Registered email and username are required for password recovery.", "danger")
-            return render_template("recover_password.html", form=request.form)
-
-        if not EMAIL_REGEX.match(email):
-            flash("Please enter a valid email address.", "danger")
+        if not raw_contact or not username:
+            flash(
+                "Registered email/mobile number and username are required for password recovery.",
+                "danger",
+            )
             return render_template("recover_password.html", form=request.form)
 
         db = get_db()
-        user = db.execute(
-            "SELECT * FROM users WHERE lower(Email) = ? AND lower(Username) = ?",
-            (email, username),
-        ).fetchone()
+        used_mobile = False
+        if EMAIL_REGEX.match(contact_lower):
+            user = db.execute(
+                "SELECT * FROM users WHERE lower(Email) = ? AND lower(Username) = ?",
+                (contact_lower, username),
+            ).fetchone()
+        else:
+            mobile_lookup = normalize_mobile(raw_contact)
+            if mobile_lookup is None:
+                flash(
+                    "Please enter a valid registered email address or mobile number.",
+                    "danger",
+                )
+                return render_template("recover_password.html", form=request.form)
+            used_mobile = True
+            user = db.execute(
+                "SELECT * FROM users WHERE Mobile_Number = ? AND lower(Username) = ?",
+                (mobile_lookup, username),
+            ).fetchone()
+
         if user is None:
-            flash("No account matched that email and username combination.", "danger")
+            flash(
+                "No account matched that email/mobile number and username combination.",
+                "danger",
+            )
             return render_template("recover_password.html", form=request.form)
 
         if user["Account_Status"] != "Active":
             flash("Your account has been deactivated. Contact an administrator.", "danger")
             return render_template("recover_password.html", form=request.form)
 
+        user_email = user["Email"].strip().lower()
         payload = {"user_id": user["User_ID"], "username": user["Username"].lower()}
         try:
             otp_id = issue_otp(
                 db,
-                email=email,
+                email=user_email,
                 to_name=user["Name"],
                 purpose="recover_password",
                 payload=payload,
@@ -399,18 +490,19 @@ def recover_password():
             )
             session["pending_recovery_otp"] = {
                 "otp_id": otp_id,
-                "email": email,
+                "email": user_email,
                 "username": username,
             }
+            target_label = _mask_email(user_email) if used_mobile else user_email
             flash(
-                f"A 6-digit password reset OTP has been sent to {email}.",
+                f"A 6-digit password reset OTP has been sent to {target_label}.",
                 "info",
             )
             return redirect(url_for("auth.recover_password_verify"))
         except OTPCooldownError as exc:
             flash(str(exc), "warning")
             pending = session.get("pending_recovery_otp")
-            if pending and pending.get("email") == email:
+            if pending and pending.get("email") == user_email:
                 return redirect(url_for("auth.recover_password_verify"))
             return render_template("recover_password.html", form=request.form)
         except BrevoEmailError as exc:
@@ -559,22 +651,33 @@ def profile():
         if action == "update_profile":
             name = request.form.get("name", "").strip()
             email = request.form.get("email", "").strip().lower()
+            raw_mobile = request.form.get("mobile_number", "").strip()
+            mobile_number = None
+            mobile_valid = True
+            if raw_mobile:
+                mobile_number = normalize_mobile(raw_mobile)
+                mobile_valid = mobile_number is not None
+
             if not name or not email or not EMAIL_REGEX.match(email):
                 flash("Please provide a valid name and email address.", "danger")
+            elif not mobile_valid:
+                flash(
+                    "Please enter a valid mobile number (10 to 15 digits, optional + country code).",
+                    "danger",
+                )
             elif is_admin_user(user) and email != (user["Email"] or "").strip().lower():
                 flash("The designated administrator email cannot be changed here.", "warning")
             else:
-                duplicate = db.execute(
-                    "SELECT User_ID FROM users WHERE lower(Email) = ? AND User_ID != ?",
-                    (email, user["User_ID"]),
-                ).fetchone()
-                if duplicate:
-                    flash("That email address is already used by another account.", "danger")
+                conflict_msg = _find_duplicate_contact(
+                    db, None, email, mobile_number, exclude_user_id=user["User_ID"]
+                )
+                if conflict_msg:
+                    flash(conflict_msg, "danger")
                 else:
                     try:
                         db.execute(
-                            "UPDATE users SET Name = ?, Email = ? WHERE User_ID = ?",
-                            (name, email, user["User_ID"]),
+                            "UPDATE users SET Name = ?, Email = ?, Mobile_Number = ? WHERE User_ID = ?",
+                            (name, email, mobile_number, user["User_ID"]),
                         )
                         db.commit()
                         flash("Profile updated successfully.", "success")
