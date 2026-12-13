@@ -13,7 +13,13 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from app import create_app
 from config import _load_dotenv
-from database import get_db, calculate_product_stats
+from database import (
+    _CompatRow,
+    _PostgresConnection,
+    _translate_qmarks_to_pg,
+    calculate_product_stats,
+    get_db,
+)
 from email_service import BrevoEmailError, send_otp_email
 
 
@@ -39,6 +45,7 @@ class OPRMSTestCase(unittest.TestCase):
             {
                 "TESTING": True,
                 "DATABASE_PATH": self.db_path,
+                "DATABASE_URL": "",
                 "SECRET_KEY": "test-secret",
                 "BREVO_API_KEY": "test-brevo-key",
                 "BREVO_SENDER_EMAIL": "noreply@oprms.local",
@@ -47,6 +54,7 @@ class OPRMSTestCase(unittest.TestCase):
                 "OTP_RESEND_COOLDOWN_SECONDS": 60,
                 "OTP_MAX_ATTEMPTS": 5,
                 "ONLY_ADMIN_EMAIL": "admin@oprms.local",
+                "ONLY_ADMIN_PASSWORD": "",
             }
         )
         self.client = self.app.test_client()
@@ -520,6 +528,8 @@ class OPRMSTestCase(unittest.TestCase):
                 {
                     "TESTING": True,
                     "DATABASE_PATH": db_path,
+                    "DATABASE_URL": "",
+                    "ONLY_ADMIN_PASSWORD": "",
                     "SECRET_KEY": "test-secret-restricted",
                     "BREVO_API_KEY": "test-brevo-key",
                     "BREVO_SENDER_EMAIL": "noreply@oprms.local",
@@ -766,6 +776,116 @@ class OPRMSTestCase(unittest.TestCase):
             db.commit()
         admin_mob_denied = self._admin_login("+919999988888", "Admin@123")
         self.assertIn(b"Invalid username/email or password", admin_mob_denied.data)
+
+    def test_14_admin_bootstrap_and_postgres_adapter(self):
+        fd, db_path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            boot_app = create_app(
+                {
+                    "TESTING": True,
+                    "DATABASE_PATH": db_path,
+                    "DATABASE_URL": "",
+                    "SECRET_KEY": "test-secret-boot",
+                    "ONLY_ADMIN_EMAIL": "rudradittyabhattacharjee777@gmail.com",
+                    "ONLY_ADMIN_NAME": "Rudradittya Bhattacharjee",
+                    "ONLY_ADMIN_USERNAME": "rudradittya",
+                    "ONLY_ADMIN_MOBILE": "+91 98765-43210",
+                    "ONLY_ADMIN_PASSWORD": "BootAdmin@123",
+                }
+            )
+            client = boot_app.test_client()
+
+            # Admin exists immediately on startup without needing registration
+            ok_login = client.post(
+                "/admin/login",
+                data={
+                    "identifier": "rudradittyabhattacharjee777@gmail.com",
+                    "password": "BootAdmin@123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"Administrator Dashboard", ok_login.data)
+            client.get("/logout")
+
+            # Re-initializing with updated ONLY_ADMIN_PASSWORD updates password idempotently
+            boot_app_v2 = create_app(
+                {
+                    "TESTING": True,
+                    "DATABASE_PATH": db_path,
+                    "DATABASE_URL": "",
+                    "SECRET_KEY": "test-secret-boot",
+                    "ONLY_ADMIN_EMAIL": "rudradittyabhattacharjee777@gmail.com",
+                    "ONLY_ADMIN_PASSWORD": "BootAdmin@456",
+                }
+            )
+            client_v2 = boot_app_v2.test_client()
+            v2_login = client_v2.post(
+                "/admin/login",
+                data={"identifier": "rudradittya", "password": "BootAdmin@456"},
+                follow_redirects=True,
+            )
+            self.assertIn(b"Administrator Dashboard", v2_login.data)
+        finally:
+            if os.path.exists(db_path):
+                os.remove(db_path)
+
+        # Verify SQL placeholder translation and lowercase Postgres row compatibility
+        self.assertEqual(
+            _translate_qmarks_to_pg("SELECT * FROM users WHERE Email = ? AND Bio LIKE '?'"),
+            "SELECT * FROM users WHERE Email = %s AND Bio LIKE '?'",
+        )
+        self.assertEqual(
+            _translate_qmarks_to_pg("SELECT 100% FROM ratings WHERE Rating_Value = ?"),
+            "SELECT 100%% FROM ratings WHERE Rating_Value = %s",
+        )
+
+        pg_row = _CompatRow(
+            ["product_id", "product_name", "category_name", "price"],
+            [1, "Headphones", "Electronics", 29990.0],
+        )
+        self.assertEqual(pg_row[0], 1)
+        self.assertEqual(pg_row["Product_Name"], "Headphones")
+        self.assertEqual(pg_row["product_name"], "Headphones")
+        self.assertEqual(dict(pg_row)["Category_Name"], "Electronics")
+
+        # Verify _PostgresConnection executes translated SQL and extracts lastrowid from RETURNING
+        recorded = {}
+
+        class _FakeRawCursor:
+            description = [("rating_id",), ("rating_value",)]
+
+            def execute(self, sql, params):
+                recorded["sql"] = sql
+                recorded["params"] = params
+
+            def fetchone(self):
+                return (42, 5)
+
+            def fetchall(self):
+                return [(42, 5)]
+
+        class _FakeRawConn:
+            def cursor(self):
+                return _FakeRawCursor()
+
+            def commit(self):
+                recorded["committed"] = True
+
+            def rollback(self):
+                recorded["rolled_back"] = True
+
+            def close(self):
+                recorded["closed"] = True
+
+        pg_conn = _PostgresConnection(_FakeRawConn())
+        cur = pg_conn.execute(
+            "INSERT INTO ratings (User_ID, Product_ID, Rating_Value, Rating_Date) VALUES (?, ?, ?, ?)",
+            (2, 1, 5, "2026-12-14 00:00:00"),
+        )
+        self.assertIn("%s, %s, %s, %s", recorded["sql"])
+        self.assertTrue(recorded["sql"].endswith("RETURNING *"))
+        self.assertEqual(cur.lastrowid, 42)
 
 
 if __name__ == "__main__":

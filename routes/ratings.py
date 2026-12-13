@@ -1,7 +1,6 @@
 from datetime import datetime
-import sqlite3
 from flask import Blueprint, render_template, request, redirect, url_for, flash, current_app
-from database import get_db, add_notification
+from database import DB_ERRORS, get_db, add_notification
 from routes import get_current_user, login_required
 
 ratings_bp = Blueprint("ratings", __name__)
@@ -125,7 +124,7 @@ def submit_feedback(product_id):
                 f"Thank you! Your rating and review have been {rating_action} and the average rating was recalculated.",
                 "success",
             )
-    except sqlite3.Error:
+    except DB_ERRORS:
         db.rollback()
         flash("A database error occurred while saving your feedback.", "danger")
 
@@ -158,7 +157,7 @@ def delete_rating(product_id):
             )
             flash("Your rating and review have been deleted and the average rating updated.", "info")
         db.commit()
-    except sqlite3.Error:
+    except DB_ERRORS:
         db.rollback()
         flash("Unable to delete your feedback due to a system error.", "danger")
 
@@ -213,7 +212,7 @@ def report_review(review_id):
         )
         db.commit()
         flash("Review reported to administrators for moderation.", "success")
-    except sqlite3.Error:
+    except DB_ERRORS:
         db.rollback()
         flash("Could not submit your report right now.", "danger")
 

@@ -30,6 +30,17 @@ Registration and password recovery send 6-digit verification OTP emails through 
 
 > **Note:** Existing seeded standard user accounts (such as `rudra`) continue to log in directly with their passwords without needing OTP. Administrator access is restricted exclusively to `ONLY_ADMIN_EMAIL` (`rudradittyabhattacharjee777@gmail.com`).
 
+## Render Deployment (Persistent Database & Auto-Created Admin)
+
+Render's free web filesystem resets local SQLite (`oprms.db`) on redeploys or container restarts. To make both your **admin account** and **all data** permanent on Render, add these in **Render -> Service -> Environment**:
+
+1. **Auto-create your sole Admin account on every startup:**
+   - `ONLY_ADMIN_PASSWORD`: Your chosen password for `rudradittyabhattacharjee777@gmail.com`
+   - `ONLY_ADMIN_USERNAME` *(optional, defaults to `rudradittya`)*
+   - `ONLY_ADMIN_MOBILE` *(optional)*
+2. **Persist all users, products, ratings, and reviews permanently (PostgreSQL):**
+   - Create a free PostgreSQL database (on Render PostgreSQL or Neon) and set `DATABASE_URL` in Render's Environment Variables. When `DATABASE_URL` is set, OPRMS automatically uses PostgreSQL instead of local SQLite.
+
 ## How to Run Locally (Windows)
 
 1. Install dependencies (if Flask is not already installed):

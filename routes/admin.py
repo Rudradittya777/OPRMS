@@ -1,8 +1,7 @@
 import csv
 import io
-import sqlite3
 from flask import Blueprint, render_template, request, redirect, url_for, flash, Response
-from database import get_db, calculate_product_stats, add_notification
+from database import DB_ERRORS, DB_INTEGRITY_ERRORS, get_db, calculate_product_stats, add_notification
 from routes import admin_required, get_current_user
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
@@ -167,9 +166,10 @@ def manage_products():
                     db.execute("INSERT INTO categories (Category_Name) VALUES (?)", (cat_name,))
                     db.commit()
                     flash(f"Category '{cat_name}' added.", "success")
-                except sqlite3.IntegrityError:
+                except DB_INTEGRITY_ERRORS:
+                    db.rollback()
                     flash("That category already exists.", "warning")
-                except sqlite3.Error:
+                except DB_ERRORS:
                     db.rollback()
                     flash("Failed to add category.", "danger")
 
@@ -196,7 +196,7 @@ def manage_products():
                     )
                     db.commit()
                     flash(f"Product '{name}' added successfully.", "success")
-                except sqlite3.Error:
+                except DB_ERRORS:
                     db.rollback()
                     flash("Could not add product due to a database error.", "danger")
 
@@ -225,7 +225,7 @@ def manage_products():
                     )
                     db.commit()
                     flash(f"Product '{name}' updated.", "success")
-                except sqlite3.Error:
+                except DB_ERRORS:
                     db.rollback()
                     flash("Could not update product.", "danger")
 
@@ -294,7 +294,7 @@ def moderation():
                         )
                         db.commit()
                         flash("Review removed, pending reports resolved, and average rating updated.", "success")
-                    except sqlite3.Error:
+                    except DB_ERRORS:
                         db.rollback()
                         flash("Failed to remove review.", "danger")
 
@@ -332,7 +332,7 @@ def moderation():
                     db.execute("DELETE FROM ratings WHERE Rating_ID = ?", (int(rating_id),))
                     db.commit()
                     flash("Invalid rating removed and product average recalculated.", "info")
-                except sqlite3.Error:
+                except DB_ERRORS:
                     db.rollback()
                     flash("Could not delete rating.", "danger")
 

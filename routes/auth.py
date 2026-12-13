@@ -1,7 +1,6 @@
 import json
 import re
 from datetime import datetime
-import sqlite3
 from flask import (
     Blueprint,
     current_app,
@@ -13,7 +12,7 @@ from flask import (
     url_for,
 )
 from werkzeug.security import generate_password_hash, check_password_hash
-from database import get_db
+from database import DB_ERRORS, get_db, normalize_mobile
 from email_service import BrevoEmailError
 from otp_service import (
     OTPCooldownError,
@@ -27,18 +26,6 @@ from routes import get_current_user, is_admin_user, login_required
 auth_bp = Blueprint("auth", __name__)
 
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-MOBILE_CLEAN_REGEX = re.compile(r"[\s\-().]+")
-
-
-def normalize_mobile(raw_mobile):
-    """Normalize a mobile number to optional '+' plus 10-15 ASCII digits, or None if invalid."""
-    cleaned = MOBILE_CLEAN_REGEX.sub("", (raw_mobile or "").strip())
-    if not cleaned or not cleaned.isascii():
-        return None
-    if cleaned.startswith("+"):
-        digits = cleaned[1:]
-        return ("+" + digits) if digits.isdigit() and 10 <= len(digits) <= 15 else None
-    return cleaned if cleaned.isdigit() and 10 <= len(cleaned) <= 15 else None
 
 
 def _mask_email(email):
@@ -166,7 +153,7 @@ def register():
         except BrevoEmailError as exc:
             flash(str(exc), "danger")
             return render_template("register.html", form=request.form)
-        except sqlite3.Error:
+        except DB_ERRORS:
             db.rollback()
             flash("Unable to start registration right now. Please try again.", "danger")
 
@@ -245,7 +232,7 @@ def verify_register_otp():
                     "success",
                 )
                 return redirect(url_for("auth.login"))
-            except sqlite3.Error:
+            except DB_ERRORS:
                 db.rollback()
                 flash("Unable to complete registration right now. Please try again.", "danger")
 
@@ -506,7 +493,7 @@ def recover_password():
         except BrevoEmailError as exc:
             flash(str(exc), "danger")
             return render_template("recover_password.html", form=request.form)
-        except sqlite3.Error:
+        except DB_ERRORS:
             db.rollback()
             flash("Could not initiate password reset due to a system error.", "danger")
 
@@ -568,7 +555,7 @@ def recover_password_verify():
                         "success",
                     )
                     return redirect(url_for("auth.login"))
-                except sqlite3.Error:
+                except DB_ERRORS:
                     db.rollback()
                     flash("Could not reset password due to a system error.", "danger")
 
@@ -680,7 +667,7 @@ def profile():
                         db.commit()
                         flash("Profile updated successfully.", "success")
                         return redirect(url_for("auth.profile"))
-                    except sqlite3.Error:
+                    except DB_ERRORS:
                         db.rollback()
                         flash("Unable to update profile right now.", "danger")
 
@@ -703,7 +690,7 @@ def profile():
                     db.commit()
                     flash("Password changed successfully.", "success")
                     return redirect(url_for("auth.profile"))
-                except sqlite3.Error:
+                except DB_ERRORS:
                     db.rollback()
                     flash("Unable to change password right now.", "danger")
 

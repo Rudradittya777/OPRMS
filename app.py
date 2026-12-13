@@ -20,6 +20,14 @@ def create_app(test_config=None):
     init_db(
         app.config["DATABASE_PATH"],
         only_admin_email=app.config.get("ONLY_ADMIN_EMAIL"),
+        database_url=app.config.get("DATABASE_URL"),
+        admin_bootstrap={
+            "email": app.config.get("ONLY_ADMIN_EMAIL"),
+            "name": app.config.get("ONLY_ADMIN_NAME"),
+            "username": app.config.get("ONLY_ADMIN_USERNAME"),
+            "mobile_number": app.config.get("ONLY_ADMIN_MOBILE"),
+            "password": app.config.get("ONLY_ADMIN_PASSWORD"),
+        },
     )
     app.teardown_appcontext(close_db)
 

@@ -33,6 +33,13 @@ def _int_env(name, default):
         return default
 
 
+def _normalize_database_url(url):
+    raw = (url or "").strip()
+    if raw.startswith("postgres://"):
+        return "postgresql://" + raw[len("postgres://"):]
+    return raw
+
+
 _load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 
@@ -41,6 +48,7 @@ class Config:
     DATABASE_PATH = os.environ.get(
         "OPRMS_DB_PATH", os.path.join(BASE_DIR, "oprms.db")
     )
+    DATABASE_URL = _normalize_database_url(os.environ.get("DATABASE_URL", ""))
     # Brevo Transactional Email API v3 configuration
     BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "").strip()
     BREVO_SENDER_EMAIL = os.environ.get("BREVO_SENDER_EMAIL", "").strip()
@@ -60,6 +68,17 @@ class Config:
         .strip()
         .lower()
     )
+    # Optional startup bootstrap for the sole admin (recommended on Render)
+    ONLY_ADMIN_NAME = (
+        os.environ.get("ONLY_ADMIN_NAME", "Rudradittya Bhattacharjee").strip()
+        or "Administrator"
+    )
+    ONLY_ADMIN_USERNAME = (
+        os.environ.get("ONLY_ADMIN_USERNAME", "rudradittya").strip().lower()
+        or "rudradittya"
+    )
+    ONLY_ADMIN_MOBILE = os.environ.get("ONLY_ADMIN_MOBILE", "").strip()
+    ONLY_ADMIN_PASSWORD = os.environ.get("ONLY_ADMIN_PASSWORD", "")
 
     # Prohibited words used by automated inappropriate-review flagging (SRS 3.2.6.1)
     PROHIBITED_WORDS = (
