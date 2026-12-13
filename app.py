@@ -2,7 +2,7 @@ import os
 from flask import Flask, render_template
 from config import Config
 from database import close_db, init_db, get_db
-from routes import get_current_user
+from routes import get_current_user, is_admin_user
 from routes.auth import auth_bp
 from routes.products import products_bp
 from routes.ratings import ratings_bp
@@ -17,7 +17,10 @@ def create_app(test_config=None):
     if test_config:
         app.config.update(test_config)
 
-    init_db(app.config["DATABASE_PATH"])
+    init_db(
+        app.config["DATABASE_PATH"],
+        only_admin_email=app.config.get("ONLY_ADMIN_EMAIL"),
+    )
     app.teardown_appcontext(close_db)
 
     app.register_blueprint(auth_bp)
@@ -35,7 +38,11 @@ def create_app(test_config=None):
                 "SELECT COUNT(*) FROM notifications WHERE User_ID = ? AND Is_Read = 0",
                 (user["User_ID"],),
             ).fetchone()[0]
-        return {"current_user": user, "unread_notifications": unread_count}
+        return {
+            "current_user": user,
+            "is_admin": is_admin_user(user),
+            "unread_notifications": unread_count,
+        }
 
     @app.errorhandler(404)
     def not_found(error):

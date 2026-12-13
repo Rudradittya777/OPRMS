@@ -22,7 +22,30 @@ def close_db(e=None):
         db.close()
 
 
-def init_db(db_path=None):
+def sync_single_admin(conn, only_admin_email):
+    """Ensure only the configured admin email holds the 'admin' role in SQLite."""
+    target_email = (only_admin_email or "").strip().lower()
+    if not target_email:
+        return
+    conn.execute(
+        "UPDATE users SET Role = 'user' WHERE lower(Email) != ? AND Role = 'admin'",
+        (target_email,),
+    )
+    if target_email != "admin@oprms.local":
+        conn.execute(
+            """
+            UPDATE users
+            SET Role = 'user', Account_Status = 'Inactive'
+            WHERE lower(Email) = 'admin@oprms.local'
+            """
+        )
+    conn.execute(
+        "UPDATE users SET Role = 'admin' WHERE lower(Email) = ?",
+        (target_email,),
+    )
+
+
+def init_db(db_path=None, only_admin_email=None):
     """Create database tables per SRS Section 3.2.11 and seed realistic demo data if empty."""
     path = db_path or current_app.config["DATABASE_PATH"]
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -102,6 +125,21 @@ def init_db(db_path=None):
             Created_At TEXT NOT NULL,
             FOREIGN KEY (User_ID) REFERENCES users(User_ID) ON DELETE CASCADE
         );
+
+        CREATE TABLE IF NOT EXISTS email_otps (
+            OTP_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+            Email TEXT NOT NULL,
+            Purpose TEXT NOT NULL CHECK (Purpose IN ('register', 'recover_password')),
+            OTP_Hash TEXT NOT NULL,
+            Payload_JSON TEXT,
+            Attempts INTEGER NOT NULL DEFAULT 0,
+            Is_Used INTEGER NOT NULL DEFAULT 0,
+            Created_At TEXT NOT NULL,
+            Expires_At TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_email_otps_lookup
+            ON email_otps (Email, Purpose, Is_Used);
         """
     )
 
@@ -109,6 +147,9 @@ def init_db(db_path=None):
     existing_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     if existing_users == 0:
         _seed_demo_data(conn)
+
+    if only_admin_email:
+        sync_single_admin(conn, only_admin_email)
 
     conn.commit()
     conn.close()

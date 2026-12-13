@@ -20,7 +20,7 @@
                             <span class="badge-pill">{{ unread_notifications }}</span>
                         {% endif %}
                     </a>
-                    {% if current_user['Role'] == 'admin' %}
+                    {% if is_admin %}
                         <a href="{{ url_for('admin.dashboard') }}">Admin Panel</a>
                     {% endif %}
                     <a href="{{ url_for('auth.logout') }}">Logout ({{ current_user['Username'] }})</a>

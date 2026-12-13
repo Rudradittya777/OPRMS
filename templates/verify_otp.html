@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}{{ page_title }}{% endblock %}
+
+{% block content %}
+<div class="card auth-box">
+    <h1 style="font-size: 1.5rem; margin-bottom: 0.35rem;">{{ heading }}</h1>
+    <p class="muted" style="margin-bottom: 1rem;">{{ subtitle }}</p>
+
+    <form method="POST">
+        <div class="form-group">
+            <label for="otp_code">6-Digit Verification OTP</label>
+            <input
+                type="text"
+                id="otp_code"
+                name="otp_code"
+                inputmode="numeric"
+                pattern="\d{6}"
+                maxlength="6"
+                required
+                autofocus
+                autocomplete="one-time-code"
+                placeholder="000000"
+                style="text-align: center; letter-spacing: 0.35rem; font-size: 1.2rem; font-weight: 700;"
+            >
+        </div>
+
+        {% if purpose == 'recover_password' %}
+        <div class="form-group">
+            <label for="new_password">New Password (min 6 characters)</label>
+            <input type="password" id="new_password" name="new_password" required minlength="6">
+        </div>
+        <div class="form-group">
+            <label for="confirm_password">Confirm New Password</label>
+            <input type="password" id="confirm_password" name="confirm_password" required minlength="6">
+        </div>
+        {% endif %}
+
+        <button type="submit" class="btn" style="width: 100%;">{{ submit_label }}</button>
+    </form>
+
+    <p class="muted" style="margin-top: 0.85rem; font-size: 0.84rem; text-align: center;">
+        The code sent to <strong>{{ email }}</strong> expires in {{ expiry_minutes }} minutes.
+    </p>
+
+    <form method="POST" action="{{ resend_url }}" style="margin-top: 0.85rem;">
+        <button
+            type="submit"
+            id="resend-otp-btn"
+            class="btn btn-secondary btn-sm"
+            style="width: 100%;"
+            data-cooldown="{{ cooldown_remaining }}"
+        >
+            {% if cooldown_remaining > 0 %}
+                Resend OTP available in {{ cooldown_remaining }}s
+            {% else %}
+                Resend Verification OTP
+            {% endif %}
+        </button>
+    </form>
+
+    <p style="margin-top: 1rem; font-size: 0.88rem; text-align: center;">
+        <a href="{{ cancel_url }}">&larr; {{ cancel_label }}</a>
+    </p>
+</div>
+{% if cooldown_remaining > 0 %}
+<script>
+(function () {
+    var btn = document.getElementById("resend-otp-btn");
+    if (!btn) return;
+    var remaining = parseInt(btn.getAttribute("data-cooldown") || "0", 10);
+    if (remaining <= 0) return;
+    btn.disabled = true;
+    var timer = setInterval(function () {
+        remaining -= 1;
+        if (remaining <= 0) {
+            clearInterval(timer);
+            btn.disabled = false;
+            btn.textContent = "Resend Verification OTP";
+        } else {
+            btn.textContent = "Resend OTP available in " + remaining + "s";
+        }
+    }, 1000);
+})();
+</script>
+{% endif %}
+{% endblock %}

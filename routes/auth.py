@@ -1,19 +1,53 @@
+import json
 import re
 from datetime import datetime
 import sqlite3
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session
+from flask import (
+    Blueprint,
+    current_app,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from werkzeug.security import generate_password_hash, check_password_hash
 from database import get_db
-from routes import get_current_user, login_required
+from email_service import BrevoEmailError
+from otp_service import (
+    OTPCooldownError,
+    get_otp_record,
+    get_resend_cooldown_remaining,
+    issue_otp,
+    verify_otp,
+)
+from routes import get_current_user, is_admin_user, login_required
 
 auth_bp = Blueprint("auth", __name__)
 
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+def _otp_ui_context(db, email, purpose):
+    """Build common template context for OTP verification pages."""
+    cooldown_seconds = max(
+        0, int(current_app.config.get("OTP_RESEND_COOLDOWN_SECONDS", 60))
+    )
+    expiry_minutes = max(1, int(current_app.config.get("OTP_EXPIRY_MINUTES", 10)))
+    return {
+        "email": email,
+        "purpose": purpose,
+        "expiry_minutes": expiry_minutes,
+        "cooldown_remaining": get_resend_cooldown_remaining(
+            db, email, purpose, cooldown_seconds
+        ),
+    }
+
+
 @auth_bp.route("/register", methods=["GET", "POST"])
 def register():
-    """Register a new user account (SRS 3.2.1.1)."""
+    """Register a new user account with email OTP verification (SRS 3.2.1.1)."""
     if get_current_user() is not None:
         return redirect(url_for("products.index"))
 
@@ -49,23 +83,188 @@ def register():
             flash("Username or email is already registered.", "danger")
             return render_template("register.html", form=request.form)
 
+        payload = {
+            "name": name,
+            "username": username,
+            "email": email,
+            "password_hash": generate_password_hash(password),
+        }
+
         try:
-            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            db.execute(
-                """
-                INSERT INTO users (Name, Username, Email, Password, Account_Status, Role, Created_At)
-                VALUES (?, ?, ?, ?, 'Active', 'user', ?)
-                """,
-                (name, username, email, generate_password_hash(password), now),
+            otp_id = issue_otp(
+                db,
+                email=email,
+                to_name=name,
+                purpose="register",
+                payload=payload,
+                enforce_cooldown=False,
             )
-            db.commit()
-            flash("Registration successful! You can now log in.", "success")
-            return redirect(url_for("auth.login"))
+            session["pending_register_otp"] = {
+                "otp_id": otp_id,
+                "email": email,
+                "name": name,
+            }
+            flash(
+                f"A 6-digit verification OTP has been sent to {email}. Enter it below to complete registration.",
+                "info",
+            )
+            return redirect(url_for("auth.verify_register_otp"))
+        except BrevoEmailError as exc:
+            flash(str(exc), "danger")
+            return render_template("register.html", form=request.form)
         except sqlite3.Error:
             db.rollback()
-            flash("Unable to complete registration right now. Please try again.", "danger")
+            flash("Unable to start registration right now. Please try again.", "danger")
 
     return render_template("register.html", form={})
+
+
+@auth_bp.route("/register/verify-otp", methods=["GET", "POST"])
+def verify_register_otp():
+    """Verify email OTP and finalize new user account creation."""
+    if get_current_user() is not None:
+        return redirect(url_for("products.index"))
+
+    pending = session.get("pending_register_otp")
+    if not pending or not pending.get("otp_id") or not pending.get("email"):
+        flash("No pending registration found. Please fill out the registration form.", "warning")
+        return redirect(url_for("auth.register"))
+
+    db = get_db()
+    record = get_otp_record(db, pending["otp_id"], pending["email"], "register")
+    if record is None:
+        session.pop("pending_register_otp", None)
+        flash("Your registration session expired. Please register again.", "warning")
+        return redirect(url_for("auth.register"))
+
+    if request.method == "POST":
+        otp_code = request.form.get("otp_code", "").strip()
+        ok, err_msg, payload = verify_otp(
+            db, pending["otp_id"], pending["email"], "register", otp_code
+        )
+        if not ok:
+            flash(err_msg, "danger")
+        else:
+            existing = db.execute(
+                "SELECT User_ID FROM users WHERE lower(Username) = ? OR lower(Email) = ?",
+                (payload["username"], payload["email"]),
+            ).fetchone()
+            if existing:
+                db.commit()
+                session.pop("pending_register_otp", None)
+                flash("Username or email is already registered.", "danger")
+                return redirect(url_for("auth.register"))
+
+            try:
+                now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                only_admin_email = (
+                    current_app.config.get("ONLY_ADMIN_EMAIL") or ""
+                ).strip().lower()
+                assigned_role = (
+                    "admin"
+                    if only_admin_email and payload["email"] == only_admin_email
+                    else "user"
+                )
+                if assigned_role == "admin":
+                    db.execute(
+                        "UPDATE users SET Role = 'user' WHERE lower(Email) != ? AND Role = 'admin'",
+                        (only_admin_email,),
+                    )
+                db.execute(
+                    """
+                    INSERT INTO users (Name, Username, Email, Password, Account_Status, Role, Created_At)
+                    VALUES (?, ?, ?, ?, 'Active', ?, ?)
+                    """,
+                    (
+                        payload["name"],
+                        payload["username"],
+                        payload["email"],
+                        payload["password_hash"],
+                        assigned_role,
+                        now,
+                    ),
+                )
+                db.commit()
+                session.pop("pending_register_otp", None)
+                flash(
+                    "Registration successful! Your email is verified and you can now log in.",
+                    "success",
+                )
+                return redirect(url_for("auth.login"))
+            except sqlite3.Error:
+                db.rollback()
+                flash("Unable to complete registration right now. Please try again.", "danger")
+
+    ctx = _otp_ui_context(db, pending["email"], "register")
+    return render_template(
+        "verify_otp.html",
+        page_title="Verify Email - OPRMS",
+        heading="Verify Your Email",
+        subtitle=f"Enter the 6-digit verification code sent to {pending['email']}.",
+        submit_label="Verify & Complete Registration",
+        resend_url=url_for("auth.resend_register_otp"),
+        cancel_url=url_for("auth.cancel_register_otp"),
+        cancel_label="Use a different email / Back to Register",
+        **ctx,
+    )
+
+
+@auth_bp.route("/register/resend-otp", methods=["POST"])
+def resend_register_otp():
+    """Resend email verification OTP for a pending registration."""
+    pending = session.get("pending_register_otp")
+    if not pending or not pending.get("otp_id") or not pending.get("email"):
+        flash("No pending registration found. Please register first.", "warning")
+        return redirect(url_for("auth.register"))
+
+    db = get_db()
+    record = get_otp_record(db, pending["otp_id"], pending["email"], "register")
+    if record is None or not record["Payload_JSON"]:
+        session.pop("pending_register_otp", None)
+        flash("Your registration session expired. Please register again.", "warning")
+        return redirect(url_for("auth.register"))
+
+    payload = json.loads(record["Payload_JSON"])
+    existing = db.execute(
+        "SELECT User_ID FROM users WHERE lower(Username) = ? OR lower(Email) = ?",
+        (payload["username"], payload["email"]),
+    ).fetchone()
+    if existing:
+        session.pop("pending_register_otp", None)
+        flash("Username or email is already registered.", "danger")
+        return redirect(url_for("auth.register"))
+
+    try:
+        new_otp_id = issue_otp(
+            db,
+            email=pending["email"],
+            to_name=payload.get("name", ""),
+            purpose="register",
+            payload=payload,
+            enforce_cooldown=True,
+        )
+        session["pending_register_otp"] = {
+            "otp_id": new_otp_id,
+            "email": pending["email"],
+            "name": payload.get("name", ""),
+        }
+        flash(f"A new verification OTP has been sent to {pending['email']}.", "info")
+    except OTPCooldownError as exc:
+        flash(str(exc), "warning")
+    except BrevoEmailError as exc:
+        flash(str(exc), "danger")
+    except sqlite3.Error:
+        db.rollback()
+        flash("Unable to resend verification OTP right now.", "danger")
+
+    return redirect(url_for("auth.verify_register_otp"))
+
+
+@auth_bp.route("/register/cancel")
+def cancel_register_otp():
+    """Clear pending registration OTP state and return to registration."""
+    session.pop("pending_register_otp", None)
+    return redirect(url_for("auth.register"))
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
@@ -98,13 +297,13 @@ def login():
 
         session.clear()
         session["user_id"] = user["User_ID"]
-        session["role"] = user["Role"]
+        session["role"] = "admin" if is_admin_user(user) else "user"
         flash(f"Welcome back, {user['Name']}!", "success")
 
         next_url = request.args.get("next") or request.form.get("next")
         if next_url and next_url.startswith("/"):
             return redirect(next_url)
-        if user["Role"] == "admin":
+        if is_admin_user(user):
             return redirect(url_for("admin.dashboard"))
         return redirect(url_for("products.index"))
 
@@ -121,24 +320,18 @@ def logout():
 
 @auth_bp.route("/recover-password", methods=["GET", "POST"])
 def recover_password():
-    """Allow password recovery by verifying registered email + username (SRS 3.2.1.3)."""
+    """Initiate password recovery by sending an email OTP after checking email + username (SRS 3.2.1.3)."""
     if request.method == "POST":
         email = request.form.get("email", "").strip().lower()
         username = request.form.get("username", "").strip().lower()
-        new_password = request.form.get("new_password", "")
-        confirm_password = request.form.get("confirm_password", "")
 
-        if not email or not username or not new_password:
-            flash("All fields are required for password recovery.", "danger")
-            return render_template("recover_password.html")
+        if not email or not username:
+            flash("Registered email and username are required for password recovery.", "danger")
+            return render_template("recover_password.html", form=request.form)
 
-        if len(new_password) < 6:
-            flash("New password must be at least 6 characters long.", "danger")
-            return render_template("recover_password.html")
-
-        if new_password != confirm_password:
-            flash("Passwords do not match.", "danger")
-            return render_template("recover_password.html")
+        if not EMAIL_REGEX.match(email):
+            flash("Please enter a valid email address.", "danger")
+            return render_template("recover_password.html", form=request.form)
 
         db = get_db()
         user = db.execute(
@@ -147,21 +340,170 @@ def recover_password():
         ).fetchone()
         if user is None:
             flash("No account matched that email and username combination.", "danger")
-            return render_template("recover_password.html")
+            return render_template("recover_password.html", form=request.form)
 
+        if user["Account_Status"] != "Active":
+            flash("Your account has been deactivated. Contact an administrator.", "danger")
+            return render_template("recover_password.html", form=request.form)
+
+        payload = {"user_id": user["User_ID"], "username": user["Username"].lower()}
         try:
-            db.execute(
-                "UPDATE users SET Password = ? WHERE User_ID = ?",
-                (generate_password_hash(new_password), user["User_ID"]),
+            otp_id = issue_otp(
+                db,
+                email=email,
+                to_name=user["Name"],
+                purpose="recover_password",
+                payload=payload,
+                enforce_cooldown=True,
             )
-            db.commit()
-            flash("Password reset successfully! Please log in with your new password.", "success")
-            return redirect(url_for("auth.login"))
+            session["pending_recovery_otp"] = {
+                "otp_id": otp_id,
+                "email": email,
+                "username": username,
+            }
+            flash(
+                f"A 6-digit password reset OTP has been sent to {email}.",
+                "info",
+            )
+            return redirect(url_for("auth.recover_password_verify"))
+        except OTPCooldownError as exc:
+            flash(str(exc), "warning")
+            pending = session.get("pending_recovery_otp")
+            if pending and pending.get("email") == email:
+                return redirect(url_for("auth.recover_password_verify"))
+            return render_template("recover_password.html", form=request.form)
+        except BrevoEmailError as exc:
+            flash(str(exc), "danger")
+            return render_template("recover_password.html", form=request.form)
         except sqlite3.Error:
             db.rollback()
-            flash("Could not reset password due to a system error.", "danger")
+            flash("Could not initiate password reset due to a system error.", "danger")
 
-    return render_template("recover_password.html")
+    return render_template("recover_password.html", form={})
+
+
+@auth_bp.route("/recover-password/verify", methods=["GET", "POST"])
+def recover_password_verify():
+    """Verify password recovery OTP and update user password."""
+    pending = session.get("pending_recovery_otp")
+    if not pending or not pending.get("otp_id") or not pending.get("email"):
+        flash("Please verify your email and username to request a password reset OTP.", "warning")
+        return redirect(url_for("auth.recover_password"))
+
+    db = get_db()
+    record = get_otp_record(db, pending["otp_id"], pending["email"], "recover_password")
+    if record is None:
+        session.pop("pending_recovery_otp", None)
+        flash("Your password recovery session expired. Please request a new OTP.", "warning")
+        return redirect(url_for("auth.recover_password"))
+
+    if request.method == "POST":
+        otp_code = request.form.get("otp_code", "").strip()
+        new_password = request.form.get("new_password", "")
+        confirm_password = request.form.get("confirm_password", "")
+
+        if not otp_code or not new_password:
+            flash("All fields are required to reset your password.", "danger")
+        elif len(new_password) < 6:
+            flash("New password must be at least 6 characters long.", "danger")
+        elif new_password != confirm_password:
+            flash("Passwords do not match.", "danger")
+        else:
+            ok, err_msg, payload = verify_otp(
+                db, pending["otp_id"], pending["email"], "recover_password", otp_code
+            )
+            if not ok:
+                flash(err_msg, "danger")
+            else:
+                user = db.execute(
+                    "SELECT User_ID, Account_Status FROM users WHERE User_ID = ? AND lower(Email) = ?",
+                    (payload.get("user_id"), pending["email"]),
+                ).fetchone()
+                if user is None or user["Account_Status"] != "Active":
+                    db.commit()
+                    session.pop("pending_recovery_otp", None)
+                    flash("This account is not eligible for password reset.", "danger")
+                    return redirect(url_for("auth.login"))
+
+                try:
+                    db.execute(
+                        "UPDATE users SET Password = ? WHERE User_ID = ?",
+                        (generate_password_hash(new_password), user["User_ID"]),
+                    )
+                    db.commit()
+                    session.pop("pending_recovery_otp", None)
+                    flash(
+                        "Password reset successfully! Please log in with your new password.",
+                        "success",
+                    )
+                    return redirect(url_for("auth.login"))
+                except sqlite3.Error:
+                    db.rollback()
+                    flash("Could not reset password due to a system error.", "danger")
+
+    ctx = _otp_ui_context(db, pending["email"], "recover_password")
+    return render_template(
+        "verify_otp.html",
+        page_title="Verify Password Reset OTP - OPRMS",
+        heading="Verify OTP & Reset Password",
+        subtitle=f"Enter the 6-digit verification code sent to {pending['email']} and choose a new password.",
+        submit_label="Verify OTP & Reset Password",
+        resend_url=url_for("auth.resend_recovery_otp"),
+        cancel_url=url_for("auth.cancel_recovery_otp"),
+        cancel_label="Start over / Back to Password Recovery",
+        **ctx,
+    )
+
+
+@auth_bp.route("/recover-password/resend-otp", methods=["POST"])
+def resend_recovery_otp():
+    """Resend password recovery OTP with cooldown enforcement."""
+    pending = session.get("pending_recovery_otp")
+    if not pending or not pending.get("otp_id") or not pending.get("email"):
+        flash("Please request a password reset OTP first.", "warning")
+        return redirect(url_for("auth.recover_password"))
+
+    db = get_db()
+    user = db.execute(
+        "SELECT * FROM users WHERE lower(Email) = ? AND lower(Username) = ? AND Account_Status = 'Active'",
+        (pending["email"], pending.get("username", "")),
+    ).fetchone()
+    if user is None:
+        session.pop("pending_recovery_otp", None)
+        flash("No active account matched for password recovery.", "danger")
+        return redirect(url_for("auth.recover_password"))
+
+    try:
+        new_otp_id = issue_otp(
+            db,
+            email=pending["email"],
+            to_name=user["Name"],
+            purpose="recover_password",
+            payload={"user_id": user["User_ID"], "username": user["Username"].lower()},
+            enforce_cooldown=True,
+        )
+        session["pending_recovery_otp"] = {
+            "otp_id": new_otp_id,
+            "email": pending["email"],
+            "username": pending.get("username", ""),
+        }
+        flash(f"A new password reset OTP has been sent to {pending['email']}.", "info")
+    except OTPCooldownError as exc:
+        flash(str(exc), "warning")
+    except BrevoEmailError as exc:
+        flash(str(exc), "danger")
+    except sqlite3.Error:
+        db.rollback()
+        flash("Unable to resend password reset OTP right now.", "danger")
+
+    return redirect(url_for("auth.recover_password_verify"))
+
+
+@auth_bp.route("/recover-password/cancel")
+def cancel_recovery_otp():
+    """Clear pending password recovery OTP state."""
+    session.pop("pending_recovery_otp", None)
+    return redirect(url_for("auth.recover_password"))
 
 
 @auth_bp.route("/profile", methods=["GET", "POST"])
@@ -178,6 +520,8 @@ def profile():
             email = request.form.get("email", "").strip().lower()
             if not name or not email or not EMAIL_REGEX.match(email):
                 flash("Please provide a valid name and email address.", "danger")
+            elif is_admin_user(user) and email != (user["Email"] or "").strip().lower():
+                flash("The designated administrator email cannot be changed here.", "warning")
             else:
                 duplicate = db.execute(
                     "SELECT User_ID FROM users WHERE lower(Email) = ? AND User_ID != ?",

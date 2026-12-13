@@ -1,12 +1,35 @@
+import io
+import json
 import os
+import re
 import sys
 import tempfile
 import unittest
+import urllib.error
+from datetime import datetime, timedelta
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from app import create_app
+from config import _load_dotenv
 from database import get_db, calculate_product_stats
+from email_service import BrevoEmailError, send_otp_email
+
+
+class _FakeHTTPResponse:
+    def __init__(self, status=201, body='{"messageId": "<test-msg-id>"}'):
+        self.status = status
+        self._body = body.encode("utf-8")
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
 
 
 class OPRMSTestCase(unittest.TestCase):
@@ -17,6 +40,13 @@ class OPRMSTestCase(unittest.TestCase):
                 "TESTING": True,
                 "DATABASE_PATH": self.db_path,
                 "SECRET_KEY": "test-secret",
+                "BREVO_API_KEY": "test-brevo-key",
+                "BREVO_SENDER_EMAIL": "noreply@oprms.local",
+                "BREVO_SENDER_NAME": "OPRMS Test",
+                "OTP_EXPIRY_MINUTES": 10,
+                "OTP_RESEND_COOLDOWN_SECONDS": 60,
+                "OTP_MAX_ATTEMPTS": 5,
+                "ONLY_ADMIN_EMAIL": "admin@oprms.local",
             }
         )
         self.client = self.app.test_client()
@@ -33,6 +63,14 @@ class OPRMSTestCase(unittest.TestCase):
             follow_redirects=True,
         )
 
+    @staticmethod
+    def _extract_otp_from_request(req):
+        payload = json.loads(req.data.decode("utf-8"))
+        match = re.search(r"verification code is:\s*(\d{6})", payload["textContent"])
+        if not match:
+            raise AssertionError(f"OTP not found in email payload: {payload}")
+        return match.group(1), payload
+
     def test_01_home_page_and_seed_data(self):
         resp = self.client.get("/")
         self.assertEqual(resp.status_code, 200)
@@ -40,32 +78,71 @@ class OPRMSTestCase(unittest.TestCase):
         self.assertIn(b"Highly Rated Products", resp.data)
 
     def test_02_registration_and_duplicate_prevention(self):
-        resp = self.client.post(
-            "/register",
-            data={
-                "name": "Test Student",
-                "username": "student1",
-                "email": "student1@oprms.local",
-                "password": "Password123",
-                "confirm_password": "Password123",
-            },
-            follow_redirects=True,
-        )
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn(b"Registration successful", resp.data)
+        captured = []
 
-        dup = self.client.post(
-            "/register",
-            data={
-                "name": "Test Student",
-                "username": "student1",
-                "email": "student1@oprms.local",
-                "password": "Password123",
-                "confirm_password": "Password123",
-            },
-            follow_redirects=True,
-        )
-        self.assertIn(b"already registered", dup.data)
+        def fake_urlopen(req, timeout=15):
+            otp, payload = self._extract_otp_from_request(req)
+            captured.append((otp, payload))
+            return _FakeHTTPResponse()
+
+        with patch("email_service.urllib.request.urlopen", side_effect=fake_urlopen):
+            resp = self.client.post(
+                "/register",
+                data={
+                    "name": "Test Student",
+                    "username": "student1",
+                    "email": "student1@oprms.local",
+                    "password": "Password123",
+                    "confirm_password": "Password123",
+                },
+                follow_redirects=True,
+            )
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn(b"Verify Your Email", resp.data)
+            self.assertEqual(len(captured), 1)
+
+            # User should NOT exist in users table until OTP is verified
+            with self.app.app_context():
+                db = get_db()
+                unverified = db.execute(
+                    "SELECT User_ID FROM users WHERE Username = 'student1'"
+                ).fetchone()
+                self.assertIsNone(unverified)
+
+            # Wrong OTP fails and decrements attempts
+            bad_otp = self.client.post(
+                "/register/verify-otp",
+                data={"otp_code": "000000" if captured[0][0] != "000000" else "999999"},
+                follow_redirects=True,
+            )
+            self.assertIn(b"Invalid OTP code", bad_otp.data)
+
+            # Correct OTP activates account and allows login
+            ok_otp = self.client.post(
+                "/register/verify-otp",
+                data={"otp_code": captured[0][0]},
+                follow_redirects=True,
+            )
+            self.assertEqual(ok_otp.status_code, 200)
+            self.assertIn(b"Registration successful", ok_otp.data)
+
+            login_resp = self._login("student1", "Password123")
+            self.assertIn(b"Welcome back, Test Student", login_resp.data)
+            self.client.get("/logout")
+
+            dup = self.client.post(
+                "/register",
+                data={
+                    "name": "Test Student",
+                    "username": "student1",
+                    "email": "student1@oprms.local",
+                    "password": "Password123",
+                    "confirm_password": "Password123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"already registered", dup.data)
+            self.assertEqual(len(captured), 1)
 
     def test_03_login_logout_and_invalid_credentials(self):
         bad = self.client.post(
@@ -198,6 +275,331 @@ class OPRMSTestCase(unittest.TestCase):
         not_found = self.client.get("/product/9999")
         self.assertEqual(not_found.status_code, 404)
         self.assertIn(b"Product Not Found", not_found.data)
+
+    def test_08_otp_expiry_max_attempts_cooldown_and_brevo_failure(self):
+        # Missing Brevo config rolls back gracefully
+        self.app.config["BREVO_API_KEY"] = ""
+        no_cfg = self.client.post(
+            "/register",
+            data={
+                "name": "No Config",
+                "username": "noconfig1",
+                "email": "noconfig@oprms.local",
+                "password": "Password123",
+                "confirm_password": "Password123",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Brevo email service is not configured", no_cfg.data)
+        with self.app.app_context():
+            db = get_db()
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM email_otps").fetchone()[0], 0
+            )
+
+        self.app.config["BREVO_API_KEY"] = "test-brevo-key"
+        self.app.config["OTP_MAX_ATTEMPTS"] = 2
+        captured = []
+
+        def fake_urlopen(req, timeout=15):
+            otp, payload = self._extract_otp_from_request(req)
+            captured.append((otp, payload))
+            return _FakeHTTPResponse()
+
+        with patch("email_service.urllib.request.urlopen", side_effect=fake_urlopen):
+            self.client.post(
+                "/register",
+                data={
+                    "name": "OTP Security User",
+                    "username": "otpsec",
+                    "email": "otpsec@oprms.local",
+                    "password": "Password123",
+                    "confirm_password": "Password123",
+                },
+                follow_redirects=True,
+            )
+            first_otp = captured[0][0]
+            wrong_otp = "111111" if first_otp != "111111" else "222222"
+
+            # Burn 2 max attempts
+            self.client.post("/register/verify-otp", data={"otp_code": wrong_otp}, follow_redirects=True)
+            locked = self.client.post(
+                "/register/verify-otp", data={"otp_code": wrong_otp}, follow_redirects=True
+            )
+            self.assertIn(b"Maximum attempts reached", locked.data)
+
+            # Cooldown prevents immediate resend
+            early_resend = self.client.post("/register/resend-otp", follow_redirects=True)
+            self.assertIn(b"Please wait", early_resend.data)
+
+            # Simulate elapsed cooldown so resend succeeds
+            with self.app.app_context():
+                db = get_db()
+                past_ts = (datetime.now() - timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
+                db.execute("UPDATE email_otps SET Created_At = ?", (past_ts,))
+                db.commit()
+
+            resend_resp = self.client.post("/register/resend-otp", follow_redirects=True)
+            self.assertIn(b"new verification OTP has been sent", resend_resp.data)
+            self.assertEqual(len(captured), 2)
+
+            # Force expiry on latest OTP and verify rejection
+            with self.app.app_context():
+                db = get_db()
+                expired_ts = (datetime.now() - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
+                db.execute("UPDATE email_otps SET Expires_At = ?", (expired_ts,))
+                db.commit()
+
+            exp_resp = self.client.post(
+                "/register/verify-otp", data={"otp_code": captured[1][0]}, follow_redirects=True
+            )
+            self.assertIn(b"expired", exp_resp.data)
+
+    def test_09_password_recovery_with_email_otp(self):
+        captured = []
+
+        def fake_urlopen(req, timeout=15):
+            otp, payload = self._extract_otp_from_request(req)
+            captured.append((otp, payload))
+            return _FakeHTTPResponse()
+
+        with patch("email_service.urllib.request.urlopen", side_effect=fake_urlopen):
+            # Non-existent email/username should not send OTP
+            unknown = self.client.post(
+                "/recover-password",
+                data={"email": "nobody@oprms.local", "username": "nobody"},
+                follow_redirects=True,
+            )
+            self.assertIn(b"No account matched", unknown.data)
+            self.assertEqual(len(captured), 0)
+
+            # Valid email + username sends OTP
+            req_resp = self.client.post(
+                "/recover-password",
+                data={"email": "rudra@oprms.local", "username": "rudra"},
+                follow_redirects=True,
+            )
+            self.assertEqual(req_resp.status_code, 200)
+            self.assertIn(b"Verify OTP &amp; Reset Password", req_resp.data)
+            self.assertEqual(len(captured), 1)
+            otp_code = captured[0][0]
+
+            # Mismatched passwords must not burn the valid OTP
+            mismatch = self.client.post(
+                "/recover-password/verify",
+                data={
+                    "otp_code": otp_code,
+                    "new_password": "NewUser@123",
+                    "confirm_password": "Different@123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"Passwords do not match", mismatch.data)
+
+            # Wrong OTP leaves old password intact
+            wrong_otp = "000000" if otp_code != "000000" else "999999"
+            bad_otp = self.client.post(
+                "/recover-password/verify",
+                data={
+                    "otp_code": wrong_otp,
+                    "new_password": "NewUser@123",
+                    "confirm_password": "NewUser@123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"Invalid OTP code", bad_otp.data)
+
+            # Valid OTP + matching password updates password
+            ok_reset = self.client.post(
+                "/recover-password/verify",
+                data={
+                    "otp_code": otp_code,
+                    "new_password": "NewUser@123",
+                    "confirm_password": "NewUser@123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"Password reset successfully", ok_reset.data)
+
+        # Old password rejected; new password succeeds
+        old_login = self._login("rudra", "User@123")
+        self.assertIn(b"Invalid username/email or password", old_login.data)
+        new_login = self._login("rudra", "NewUser@123")
+        self.assertIn(b"Welcome back", new_login.data)
+
+    def test_10_brevo_email_client_payload_and_errors(self):
+        captured_requests = []
+
+        def fake_urlopen(req, timeout=15):
+            captured_requests.append(req)
+            return _FakeHTTPResponse()
+
+        with self.app.app_context():
+            with patch("email_service.urllib.request.urlopen", side_effect=fake_urlopen):
+                send_otp_email(
+                    to_email="alice@example.com",
+                    to_name="Alice <script>",
+                    otp_code="123456",
+                    purpose="register",
+                    expiry_minutes=10,
+                )
+
+            self.assertEqual(len(captured_requests), 1)
+            req = captured_requests[0]
+            self.assertEqual(req.full_url, "https://api.brevo.com/v3/smtp/email")
+            self.assertEqual(req.get_method(), "POST")
+            headers = {k.lower(): v for k, v in req.header_items()}
+            self.assertEqual(headers.get("api-key"), "test-brevo-key")
+            self.assertEqual(headers.get("content-type"), "application/json")
+            body = json.loads(req.data.decode("utf-8"))
+            self.assertEqual(body["sender"]["email"], "noreply@oprms.local")
+            self.assertEqual(body["to"][0]["email"], "alice@example.com")
+            self.assertIn("123456", body["htmlContent"])
+            self.assertIn("&lt;script&gt;", body["htmlContent"])
+            self.assertNotIn("<script>", body["htmlContent"])
+
+            http_err = urllib.error.HTTPError(
+                url="https://api.brevo.com/v3/smtp/email",
+                code=401,
+                msg="Unauthorized",
+                hdrs=None,
+                fp=io.BytesIO(b'{"code":"unauthorized","message":"Key not found"}'),
+            )
+            with patch("email_service.urllib.request.urlopen", side_effect=http_err):
+                with self.assertRaises(BrevoEmailError):
+                    send_otp_email("alice@example.com", "Alice", "123456", "register", 10)
+
+    def test_11_dotenv_loader_and_auth_pages(self):
+        fd, env_path = tempfile.mkstemp(suffix=".env")
+        os.close(fd)
+        try:
+            with open(env_path, "w", encoding="utf-8") as fh:
+                fh.write('# comment\nOPRMS_TEST_A="quoted_val"\nOPRMS_TEST_B=plain_val\n')
+            os.environ["OPRMS_TEST_B"] = "existing_env"
+            _load_dotenv(env_path)
+            self.assertEqual(os.environ.pop("OPRMS_TEST_A"), "quoted_val")
+            self.assertEqual(os.environ.pop("OPRMS_TEST_B"), "existing_env")
+        finally:
+            if os.path.exists(env_path):
+                os.remove(env_path)
+
+        self.assertEqual(self.client.get("/register").status_code, 200)
+        self.assertEqual(self.client.get("/recover-password").status_code, 200)
+        self.assertEqual(self.client.get("/login").status_code, 200)
+
+        # Direct access to OTP verification without session redirects cleanly
+        reg_guard = self.client.get("/register/verify-otp", follow_redirects=True)
+        self.assertIn(b"No pending registration found", reg_guard.data)
+        rec_guard = self.client.get("/recover-password/verify", follow_redirects=True)
+        self.assertIn(b"request a password reset OTP", rec_guard.data)
+
+    def test_12_single_admin_enforcement(self):
+        fd, db_path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            restricted_app = create_app(
+                {
+                    "TESTING": True,
+                    "DATABASE_PATH": db_path,
+                    "SECRET_KEY": "test-secret-restricted",
+                    "BREVO_API_KEY": "test-brevo-key",
+                    "BREVO_SENDER_EMAIL": "noreply@oprms.local",
+                }
+            )
+            self.assertEqual(
+                restricted_app.config["ONLY_ADMIN_EMAIL"],
+                "rudradittyabhattacharjee777@gmail.com",
+            )
+            client = restricted_app.test_client()
+
+            # Default demo admin account is deactivated and demoted
+            old_admin_login = client.post(
+                "/login",
+                data={"identifier": "admin", "password": "Admin@123"},
+                follow_redirects=True,
+            )
+            self.assertIn(b"deactivated", old_admin_login.data)
+
+            # Even if someone manually sets Role='admin' and Active for another email in SQLite,
+            # code enforcement blocks Admin Panel access.
+            with restricted_app.app_context():
+                db = get_db()
+                db.execute(
+                    "UPDATE users SET Role = 'admin', Account_Status = 'Active' WHERE Username = 'rudra'"
+                )
+                db.commit()
+
+            rudra_login = client.post(
+                "/login",
+                data={"identifier": "rudra", "password": "User@123"},
+                follow_redirects=True,
+            )
+            self.assertNotIn(b"Admin Panel", rudra_login.data)
+            denied = client.get("/admin/", follow_redirects=True)
+            self.assertIn(b"Administrator privileges required", denied.data)
+            client.get("/logout")
+
+            # Registering the designated ONLY_ADMIN_EMAIL grants sole admin privileges
+            captured = []
+
+            def fake_urlopen(req, timeout=15):
+                otp, _ = self._extract_otp_from_request(req)
+                captured.append(otp)
+                return _FakeHTTPResponse()
+
+            with patch("email_service.urllib.request.urlopen", side_effect=fake_urlopen):
+                client.post(
+                    "/register",
+                    data={
+                        "name": "Rudradittya Bhattacharjee",
+                        "username": "rudradittyabhattacharjee777@gmail.com",
+                        "email": "rudradittyabhattacharjee777@gmail.com",
+                        "password": "MyAdminPassword123",
+                        "confirm_password": "MyAdminPassword123",
+                    },
+                    follow_redirects=True,
+                )
+                client.post(
+                    "/register/verify-otp",
+                    data={"otp_code": captured[0]},
+                    follow_redirects=True,
+                )
+
+            with restricted_app.app_context():
+                db = get_db()
+                admins = db.execute(
+                    "SELECT Email FROM users WHERE Role = 'admin'"
+                ).fetchall()
+                self.assertEqual(
+                    [row["Email"] for row in admins],
+                    ["rudradittyabhattacharjee777@gmail.com"],
+                )
+
+            admin_login = client.post(
+                "/login",
+                data={
+                    "identifier": "rudradittyabhattacharjee777@gmail.com",
+                    "password": "MyAdminPassword123",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"Administrator Dashboard", admin_login.data)
+            self.assertIn(b"Admin Panel", admin_login.data)
+
+            # Designated admin cannot accidentally change their email away from ONLY_ADMIN_EMAIL
+            email_change = client.post(
+                "/profile",
+                data={
+                    "action": "update_profile",
+                    "name": "Rudradittya Bhattacharjee",
+                    "email": "other@example.com",
+                },
+                follow_redirects=True,
+            )
+            self.assertIn(b"cannot be changed here", email_change.data)
+        finally:
+            if os.path.exists(db_path):
+                os.remove(db_path)
 
 
 if __name__ == "__main__":

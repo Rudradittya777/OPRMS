@@ -4,7 +4,7 @@ A modular full-stack prototype built with **Python (Flask)**, **HTML/CSS**, and 
 
 ## Implemented SRS Functionalities
 
-1. **User Registration & Authentication (`3.2.1`)**: Account registration with validation, secure password hashing (`werkzeug.security`), login via username or email, password recovery, and secure logout.
+1. **User Registration & Authentication (`3.2.1`)**: Account registration with validation and Brevo email OTP verification, secure password hashing (`werkzeug.security`), login via username or email, Brevo OTP-verified password recovery, and secure logout.
 2. **User Profile Management (`3.2.2`)**: View/update profile details, change password, and view/mark-read in-app notifications.
 3. **Product Viewing, Search & Filtering (`3.2.3`)**: Product catalog, detailed product pages, keyword search, category filtering, and minimum rating range filtering (5★, 4★+, 3★+).
 4. **Product Rating Management (`3.2.4`)**: 1–5 star submission, strict range validation, one-user-one-rating policy (updates existing rating), rating deletion, automatic average recalculation, and 5-to-1 star distribution chart.
@@ -14,6 +14,21 @@ A modular full-stack prototype built with **Python (Flask)**, **HTML/CSS**, and 
 8. **Product Rating Analysis (`3.2.8`)**: Overall average rating, star distribution statistics, Highly Rated Products (`>= 4.0`), and Low Rated Products (`< 3.0`).
 9. **Admin Management & Reports (`3.2.9`)**: Role-protected admin panel for user activation/deactivation, adding/updating/removing products and categories, deleting invalid ratings, and exporting CSV summary reports.
 10. **Notifications, Validation & Error Handling (`3.2.10`, `3.2.12`)**: In-app notifications on rating/review submission and moderation removal, flash feedback messages, duplicate prevention, and friendly 404/500 error pages.
+
+## Brevo Email OTP Setup
+
+Registration and password recovery send 6-digit verification OTP emails through Brevo's Transactional Email API (`v3/smtp/email`).
+
+1. Copy `.env.example` to `.env` in the project root:
+   ```bash
+   copy .env.example .env
+   ```
+2. Add your Brevo credentials to `.env` (or set them as environment variables):
+   - `BREVO_API_KEY`: Your Brevo API key from **Brevo Dashboard -> SMTP & API -> API Keys**.
+   - `BREVO_SENDER_EMAIL`: A verified sender email address from **Brevo Dashboard -> Senders, Domains & Dedicated IPs -> Senders**.
+   - `BREVO_SENDER_NAME` *(optional)*: Display name shown in emails (defaults to `OPRMS`).
+
+> **Note:** Existing seeded standard user accounts (such as `rudra`) continue to log in directly with their passwords without needing OTP. Administrator access is restricted exclusively to `ONLY_ADMIN_EMAIL` (`rudradittyabhattacharjee777@gmail.com`).
 
 ## How to Run Locally (Windows)
 
@@ -31,7 +46,7 @@ A modular full-stack prototype built with **Python (Flask)**, **HTML/CSS**, and 
 ## Demo Login Credentials
 
 - **Standard User:** `rudra` / `User@123`
-- **Administrator:** `admin` / `Admin@123`
+- **Administrator:** Restricted to `rudradittyabhattacharjee777@gmail.com` (`ONLY_ADMIN_EMAIL`)
 
 ## Running Automated Tests
 

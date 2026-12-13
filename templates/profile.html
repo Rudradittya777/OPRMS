@@ -7,7 +7,7 @@
         <h1>User Profile &amp; Notifications</h1>
         <p class="muted">Manage your personal information, password, and system notifications.</p>
     </div>
-    <span class="status-badge status-active">{{ profile_user['Account_Status'] }} ({{ profile_user['Role']|upper }})</span>
+    <span class="status-badge status-active">{{ profile_user['Account_Status'] }} ({{ 'ADMIN' if is_admin else 'USER' }})</span>
 </div>
 
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem;">

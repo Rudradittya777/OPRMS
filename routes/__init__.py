@@ -1,6 +1,18 @@
 from functools import wraps
-from flask import session, redirect, url_for, flash, request
+from flask import session, redirect, url_for, flash, request, current_app
 from database import get_db
+
+
+def is_admin_user(user):
+    """Return True only when user is active, has role 'admin', and matches ONLY_ADMIN_EMAIL."""
+    if user is None:
+        return False
+    if user["Account_Status"] != "Active" or user["Role"] != "admin":
+        return False
+    only_admin_email = (current_app.config.get("ONLY_ADMIN_EMAIL") or "").strip().lower()
+    if not only_admin_email:
+        return False
+    return (user["Email"] or "").strip().lower() == only_admin_email
 
 
 def get_current_user():
@@ -37,7 +49,7 @@ def admin_required(view):
         if user is None:
             flash("Please log in as an administrator.", "warning")
             return redirect(url_for("auth.login", next=request.full_path))
-        if user["Role"] != "admin":
+        if not is_admin_user(user):
             flash("Access denied: Administrator privileges required.", "danger")
             return redirect(url_for("products.index"))
         return view(*args, **kwargs)
