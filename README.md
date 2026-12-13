@@ -4,7 +4,7 @@ A modular full-stack prototype built with **Python (Flask)**, **HTML/CSS**, and 
 
 ## Implemented SRS Functionalities
 
-1. **User Registration & Authentication (`3.2.1`)**: Account registration with validation and Brevo email OTP verification, secure password hashing (`werkzeug.security`), login via username or email, Brevo OTP-verified password recovery, and secure logout.
+1. **User Registration & Authentication (`3.2.1`)**: Account registration with email and mobile number validation plus Brevo email OTP verification, secure password hashing (`werkzeug.security`), standard user login via username, email, or mobile number (`/login`), separate administrator login (`/admin/login`), Brevo OTP-verified password recovery, and secure logout.
 2. **User Profile Management (`3.2.2`)**: View/update profile details, change password, and view/mark-read in-app notifications.
 3. **Product Viewing, Search & Filtering (`3.2.3`)**: Product catalog, detailed product pages, keyword search, category filtering, and minimum rating range filtering (5★, 4★+, 3★+).
 4. **Product Rating Management (`3.2.4`)**: 1–5 star submission, strict range validation, one-user-one-rating policy (updates existing rating), rating deletion, automatic average recalculation, and 5-to-1 star distribution chart.
@@ -42,6 +42,7 @@ Registration and password recovery send 6-digit verification OTP emails through 
    ```
    *(Or double-click `run_oprms.bat`)*
 3. Open **http://127.0.0.1:5000** in your web browser.
+4. Or open the live deployed site on Render: **https://oprms-i06e.onrender.com/**
 
 ## Demo Login Credentials
 
